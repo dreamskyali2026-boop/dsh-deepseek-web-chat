@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.9.1';
+    const PLUGIN_VERSION = '3.0.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2238,14 +2238,23 @@ window.__ModuleLoader__.load({
       'settings.apiKeyCleared': '已清除，改用 Harness 凭据。',
       'settings.apiKeyFailed': '保存失败：{message}',
       'settings.apiCost': 'API 按 token 计费，与网页额度无关。',
-      'api.newChat': '新对话',
+      'api.newChat': '开启新对话',
+      'api.welcome': '你好，让我们开始聊天吧',
+      'api.emptySide': '还没有对话',
+      'api.collapse': '收起侧栏',
+      'api.expandSide': '展开侧栏',
+      'api.group.today': '今天',
+      'api.group.yesterday': '昨天',
+      'api.group.week': '7 天内',
+      'api.group.month': '30 天内',
+      'api.group.older': '更早',
       'api.untitled': '未命名对话',
-      'api.placeholder': '发消息给 DeepSeek…（Enter 发送，Shift+Enter 换行）',
+      'api.placeholder': '给 DeepSeek 发送消息（Enter 发送，Shift+Enter 换行）',
       'api.send': '发送',
       'api.stop': '停止',
       'api.retry': '重试',
       'api.thinking': '深度思考',
-      'api.search': '搜索',
+      'api.search': '智能搜索',
       'api.empty': '开始一段不消耗网页额度的对话。',
       'api.thinkingLabel': '已深度思考（{seconds} 秒）',
       'api.thinkingRunning': '正在思考…',
@@ -2844,8 +2853,17 @@ window.__ModuleLoader__.load({
       'settings.apiKeyFailed': 'Could not save: {message}',
       'settings.apiCost': 'API usage is billed per token, independent of the web quota.',
       'api.newChat': 'New chat',
+      'api.welcome': "Hello, let's start chatting",
+      'api.emptySide': 'No chats yet',
+      'api.collapse': 'Collapse sidebar',
+      'api.expandSide': 'Expand sidebar',
+      'api.group.today': 'Today',
+      'api.group.yesterday': 'Yesterday',
+      'api.group.week': 'Last 7 days',
+      'api.group.month': 'Last 30 days',
+      'api.group.older': 'Older',
       'api.untitled': 'Untitled chat',
-      'api.placeholder': 'Message DeepSeek… (Enter to send, Shift+Enter for a new line)',
+      'api.placeholder': 'Message DeepSeek (Enter to send, Shift+Enter for a new line)',
       'api.send': 'Send',
       'api.stop': 'Stop',
       'api.retry': 'Retry',
@@ -4578,6 +4596,330 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   .dsh-dsc-boss-cursor { animation: none; }
 }
 
+/* ------------------- API chat, DeepSeek-like shell (V3) ------------------- */
+.dsh-dsc-api-shell {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  container-type: inline-size;
+  background: var(--dsw-alias-bg-base);
+}
+.dsh-dsc-api-side {
+  flex: none;
+  width: 244px;
+  min-height: 0;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 8px 8px;
+  border-right: 0.5px solid var(--dsw-alias-border-l3);
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, var(--dsw-alias-bg-base));
+}
+.dsh-dsc-api-side.is-open { display: flex; }
+.dsh-dsc-api-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  color: #4d6bfe;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+.dsh-dsc-api-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-dsc-api-new:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-dsc-api-new-plus { color: #4d6bfe; font-size: 16px; line-height: 1; }
+.dsh-dsc-api-side-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dsh-dsc-api-group { display: flex; flex-direction: column; gap: 1px; }
+.dsh-dsc-api-group-label {
+  padding: 10px 8px 4px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+}
+.dsh-dsc-api-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.dsh-dsc-api-item:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-dsc-api-item.is-active { background: color-mix(in srgb, #4d6bfe 12%, transparent); }
+.dsh-dsc-api-item-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-dsc-api-item-del {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+.dsh-dsc-api-item:hover .dsh-dsc-api-item-del,
+.dsh-dsc-api-item:focus-within .dsh-dsc-api-item-del { opacity: 1; }
+.dsh-dsc-api-item-del:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-dsc-api-side-empty { padding: 12px 8px; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.dsh-dsc-api-side-foot {
+  flex: none;
+  padding: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-dsc-api-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.dsh-dsc-api-top { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.dsh-dsc-api-collapse {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.dsh-dsc-api-collapse:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-dsc-api-top-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dsh-dsc-api-ghost {
+  height: 28px;
+  max-width: 170px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 0.5px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dsh-dsc-api-ghost:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.dsh-dsc-api-notes { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 0 16px 6px; }
+.dsh-dsc-api-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-dsc-api-note.is-error {
+  color: #c0392b;
+  border-color: color-mix(in srgb, #c0392b 30%, transparent);
+}
+.dsh-dsc-api-note button {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-dsc-api-welcome {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px 20px 40px;
+}
+.dsh-dsc-api-welcome-brand { display: flex; color: #4d6bfe; }
+.dsh-dsc-api-welcome-title {
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 22px;
+  font-weight: 600;
+  text-align: center;
+}
+.dsh-dsc-api-welcome-card { width: min(720px, 100%); }
+.dsh-dsc-api-card {
+  padding: 12px 14px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 22px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.06);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.dsh-dsc-api-card:focus-within {
+  border-color: color-mix(in srgb, #4d6bfe 55%, var(--dsw-alias-border-l2));
+  box-shadow: 0 0 0 3px color-mix(in srgb, #4d6bfe 12%, transparent);
+}
+.dsh-dsc-api-textarea {
+  width: 100%;
+  min-height: 52px;
+  max-height: 200px;
+  box-sizing: border-box;
+  padding: 2px;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.dsh-dsc-api-tools { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.dsh-dsc-api-tools-spacer { flex: 1 1 auto; }
+.dsh-dsc-api-pill {
+  height: 30px;
+  padding: 0 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.dsh-dsc-api-pill:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dsh-dsc-api-pill.is-on {
+  color: #4d6bfe;
+  border-color: color-mix(in srgb, #4d6bfe 45%, transparent);
+  background: color-mix(in srgb, #4d6bfe 10%, transparent);
+}
+.dsh-dsc-api-send {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #4d6bfe;
+  color: #fff;
+  cursor: pointer;
+}
+.dsh-dsc-api-send:hover { background: #3f5cf0; }
+.dsh-dsc-api-send:disabled { opacity: 0.4; cursor: default; }
+.dsh-dsc-api-send.is-stop { background: var(--dsw-alias-label-primary); }
+.dsh-dsc-api-send.is-stop:hover { opacity: 0.85; }
+.dsh-dsc-api-stage { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 20px 8px; }
+.dsh-dsc-api-thread {
+  width: min(760px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.dsh-dsc-api-turn { display: flex; min-width: 0; }
+.dsh-dsc-api-turn.is-user { justify-content: flex-end; }
+.dsh-dsc-api-bubble {
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, #4d6bfe 10%, transparent);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dsh-dsc-api-answer {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 1.75;
+}
+.dsh-dsc-api-think {
+  padding: 6px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, transparent);
+}
+.dsh-dsc-api-think > summary { color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; }
+.dsh-dsc-api-think-body {
+  margin-top: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dsh-dsc-api-dock { flex: none; padding: 8px 20px 16px; }
+.dsh-dsc-api-meta.is-error { color: #c0392b; }
+@container (max-width: 720px) {
+  .dsh-dsc-api-side.is-open {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 40;
+    height: 100%;
+    box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+  }
+  .dsh-dsc-api-stage { padding: 12px 12px 4px; }
+  .dsh-dsc-api-dock { padding: 6px 12px 12px; }
+  .dsh-dsc-api-welcome { padding: 16px 12px 24px; }
+}
+
 /* ---------------------------- API chat (V2.5) ---------------------------- */
 .dsh-dsc-api {
   position: absolute;
@@ -5780,6 +6122,33 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       }
     }
 
+    /** @returns the sidebar group for one session timestamp. */
+    function apiSessionGroupKey(timestamp, now) {
+      const startOfDay = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+      const today = startOfDay(new Date(now));
+      const day = 24 * 60 * 60 * 1000;
+      const diff = Math.floor((today - startOfDay(new Date(timestamp))) / day);
+      if (diff <= 0) return 'today';
+      if (diff === 1) return 'yesterday';
+      if (diff <= 7) return 'week';
+      if (diff <= 30) return 'month';
+      return 'older';
+    }
+
+    /** Group sessions into today / yesterday / 7 days / 30 days / older. */
+    function apiGroupSessions(sessions, now) {
+      const order = ['today', 'yesterday', 'week', 'month', 'older'];
+      const buckets = new Map(order.map((key) => [key, []]));
+      const rows = Array.isArray(sessions)
+        ? sessions.slice().sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0))
+        : [];
+      for (const session of rows) {
+        const key = apiSessionGroupKey(session.updatedAt || session.createdAt || now, now);
+        buckets.get(key).push(session);
+      }
+      return order.filter((key) => buckets.get(key).length > 0).map((key) => ({ key, items: buckets.get(key) }));
+    }
+
     /** One panel-local chat surface backed by the official API. */
     function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true }) {
       const [store, setStore] = React.useState(() => loadApiStore());
@@ -6156,7 +6525,39 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         if (draft.trim() !== '' && !busyRef.current) void send(draft, false);
       };
 
+      const shellRef = React.useRef(null);
+      const [sideOpen, setSideOpen] = React.useState(true);
+
+      React.useEffect(() => {
+        const shell = shellRef.current;
+        if (shell === null || typeof ResizeObserver !== 'function') return undefined;
+        let last = null;
+        const observer = new ResizeObserver((entries) => {
+          const width = entries.length > 0 && entries[0].contentRect !== undefined ? entries[0].contentRect.width : 0;
+          const narrow = width > 0 && width < 720;
+          if (last === null || narrow !== last) {
+            last = narrow;
+            setSideOpen(!narrow);
+          }
+        });
+        observer.observe(shell);
+        return () => observer.disconnect();
+      }, []);
+
+      const removeSession = (id) => {
+        if (busyRef.current) return;
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(t('api.confirmDelete'))) {
+          return;
+        }
+        const current = storeRef.current;
+        const sessions = current.sessions.filter((session) => session.id !== id);
+        persist({ version: 1, activeId: sessions.length > 0 ? sessions[0].id : null, sessions });
+        setError(null);
+      };
+
       const messages = activeSession === null ? [] : activeSession.messages;
+      const groups = apiGroupSessions(store.sessions, Date.now());
+      const providerLabel = currentProvider === null ? t('settings.apiProvider.official') : currentProvider.name;
       const keyBanner =
         keyState !== null && keyState.supported === false
           ? t('settings.apiKeyUnsupported')
@@ -6171,71 +6572,30 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           ? t('api.error.unknownProvider')
           : null;
       const errorBanner = error !== null ? apiErrorLabel(t, error.code, error.message) : null;
+      const canSend = draft.trim() !== '' && selectedModel !== '' && !providerPending && !providerUnknown;
 
-      return h(
+      const composer = h(
         'div',
-        { className: 'dsh-dsc-api' },
+        { className: 'dsh-dsc-api-card' },
+        h('textarea', {
+          ref: inputRef,
+          className: 'dsh-dsc-api-textarea',
+          value: draft,
+          rows: 1,
+          spellCheck: false,
+          placeholder: t('api.placeholder'),
+          'aria-label': t('api.placeholder'),
+          onChange: (event) => setDraft(event.target.value),
+          onKeyDown: onComposerKeyDown,
+        }),
         h(
           'div',
-          { className: 'dsh-dsc-api-bar' },
-          h(
-            'div',
-            { className: 'dsh-dsc-api-sessions' },
-            h(
-              'select',
-              {
-                className: 'dsh-dsc-api-select',
-                value: store.activeId === null ? '' : store.activeId,
-                'aria-label': t('api.session'),
-                onChange: (event) => selectSession(event.target.value),
-              },
-              store.sessions.length === 0
-                ? h('option', { value: '' }, t('api.untitled'))
-                : store.sessions.map((session) =>
-                    h('option', { key: session.id, value: session.id }, session.title === '' ? t('api.untitled') : session.title),
-                  ),
-            ),
-            h(
-              'button',
-              { type: 'button', className: 'dsh-dsc-api-icon', title: t('api.newChat'), 'aria-label': t('api.newChat'), onClick: newChat },
-              '+',
-            ),
-            activeSession !== null
-              ? h(
-                  'button',
-                  { type: 'button', className: 'dsh-dsc-api-icon', title: t('api.delete'), 'aria-label': t('api.delete'), onClick: removeActive },
-                  '\u00d7',
-                )
-              : null,
-          ),
-          h(
-            'select',
-            {
-              className: 'dsh-dsc-api-select',
-              value: effectiveProviderId,
-              title: t('settings.apiProvider'),
-              'aria-label': t('settings.apiProvider'),
-              onChange: (event) => updateSetting('apiProviderId', event.target.value),
-            },
-            h('option', { value: 'official' }, t('settings.apiProvider.official')),
-            providers.map((provider) => h('option', { key: provider.id, value: provider.id }, provider.name)),
-          ),
-          h(
-            'select',
-            {
-              className: 'dsh-dsc-api-select',
-              value: selectedModel,
-              title: t('settings.apiModel'),
-              'aria-label': t('settings.apiModel'),
-              onChange: (event) => updateSetting('apiModel', event.target.value),
-            },
-            modelOptions.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
-          ),
+          { className: 'dsh-dsc-api-tools' },
           h(
             'button',
             {
               type: 'button',
-              className: 'dsh-dsc-api-toggle',
+              className: 'dsh-dsc-api-pill' + (settings.apiThinking === true ? ' is-on' : ''),
               'aria-pressed': settings.apiThinking === true,
               title: t('settings.apiThinkingHint'),
               onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
@@ -6246,143 +6606,302 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             'button',
             {
               type: 'button',
-              className: 'dsh-dsc-api-toggle',
+              className: 'dsh-dsc-api-pill' + (settings.apiSearch === true ? ' is-on' : ''),
               'aria-pressed': settings.apiSearch === true,
               title: t('settings.apiSearchHint'),
               onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
             },
             t('api.search'),
           ),
-        ),
-        customEndpoint
-          ? h(
-              'div',
-              { className: 'dsh-dsc-api-status' },
-              t('api.currentProvider', {
-                name: currentProvider.name,
-                protocol: t(
-                  'settings.apiProtocol.' +
-                    (currentProvider.protocol === 'anthropic'
-                      ? 'anthropic'
-                      : currentProvider.protocol === 'openai-responses'
-                        ? 'responses'
-                        : 'openai'),
-                ),
-                model: selectedModel === '' ? '-' : selectedModel,
-              }),
-            )
-          : null,
-        providerBanner !== null
-          ? h('div', { className: 'dsh-dsc-api-banner' }, h('span', null, providerBanner))
-          : null,
-        keyBanner !== null
-          ? h(
-              'div',
-              { className: 'dsh-dsc-api-banner' },
-              h('span', null, keyBanner),
-              h('button', { type: 'button', onClick: () => void refreshKey() }, t('settings.apiKeyRefresh')),
-            )
-          : null,
-        errorBanner !== null
-          ? h(
-              'div',
-              { className: 'dsh-dsc-api-banner dsh-dsc-api-banner-error', role: 'alert' },
-              h('span', null, errorBanner),
-              h(
-                'button',
-                { type: 'button', onClick: () => void send('', true) },
-                t('api.retry'),
-              ),
-            )
-          : null,
-        h(
-          'div',
-          { className: 'dsh-dsc-api-list', ref: listRef },
-          messages.length === 0
-            ? h(
-                'div',
-                { className: 'dsh-dsc-api-empty' },
-                h('div', null, t('api.empty')),
-                h('div', { className: 'dsh-dsc-api-meta' }, t(customEndpoint ? 'api.providerNotice' : 'api.costNotice')),
-              )
-            : messages.map((message) => {
-                if (message.role === 'user') {
-                  return h(
-                    'div',
-                    { key: message.id, className: 'dsh-dsc-api-row dsh-dsc-api-row-user' },
-                    h('div', { className: 'dsh-dsc-api-user' }, message.text),
-                  );
-                }
-                const thinkingBlocks = message.blocks.filter((block) => block.type === 'thinking');
-                const textBlocks = message.blocks.filter((block) => block.type === 'text');
-                return h(
-                  'div',
-                  { key: message.id, className: 'dsh-dsc-api-row' },
-                  h(
-                    'div',
-                    { className: 'dsh-dsc-api-assistant' },
-                    settings.apiShowReasoning === true
-                      ? thinkingBlocks.map((block, index) =>
-                          h(
-                            'details',
-                            { key: 'think-' + index, className: 'dsh-dsc-api-thinking' },
-                            h('summary', null, message.status === 'streaming' ? t('api.thinkingRunning') : t('api.thinking')),
-                            h('div', { className: 'dsh-dsc-api-thinking-body' }, block.thinking),
-                          ),
-                        )
-                      : null,
-                    textBlocks.length === 0 && message.status === 'streaming'
-                      ? h('div', { className: 'dsh-dsc-api-meta' }, t('api.thinkingRunning'))
-                      : null,
-                    textBlocks.map((block, blockIndex) =>
-                      h(
-                        'div',
-                        { key: 'text-' + blockIndex },
-                        apiTextSegments(block.text).map((segment, index) =>
-                          segment.kind === 'code'
-                            ? h('pre', { key: index, className: 'dsh-dsc-api-code' }, h('code', null, segment.text))
-                            : h('div', { key: index, className: 'dsh-dsc-api-text' }, segment.text),
-                        ),
-                      ),
-                    ),
-                    message.status === 'error' && typeof message.error === 'string'
-                      ? h(
-                          'div',
-                          { className: 'dsh-dsc-api-meta' },
-                          apiErrorLabel(t, message.error, typeof message.errorMessage === 'string' ? message.errorMessage : ''),
-                        )
-                      : null,
-                  ),
-                );
-              }),
-        ),
-        h(
-          'div',
-          { className: 'dsh-dsc-api-composer' },
-          h('textarea', {
-            ref: inputRef,
-            className: 'dsh-dsc-api-input',
-            value: draft,
-            rows: 2,
-            spellCheck: false,
-            placeholder: t('api.placeholder'),
-            'aria-label': t('api.placeholder'),
-            onChange: (event) => setDraft(event.target.value),
-            onKeyDown: onComposerKeyDown,
-          }),
+          h('span', { className: 'dsh-dsc-api-tools-spacer' }),
           busy
-            ? h('button', { type: 'button', className: 'dsh-dsc-api-stop', onClick: stop }, t('api.stop'))
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-send is-stop',
+                  title: t('api.stop'),
+                  'aria-label': t('api.stop'),
+                  onClick: stop,
+                },
+                h(StopGlyph, { size: 12 }),
+              )
             : h(
                 'button',
                 {
                   type: 'button',
                   className: 'dsh-dsc-api-send',
-                  disabled: draft.trim() === '' || selectedModel === '' || providerPending || providerUnknown,
+                  disabled: !canSend,
+                  title: t('api.send'),
+                  'aria-label': t('api.send'),
                   onClick: () => void send(draft, false),
                 },
-                t('api.send'),
+                h(SendGlyph, { size: 16 }),
               ),
         ),
+      );
+
+      const notes = [];
+      if (providerBanner !== null) {
+        notes.push(h('div', { key: 'provider', className: 'dsh-dsc-api-note' }, providerBanner));
+      }
+      if (keyBanner !== null) {
+        notes.push(
+          h(
+            'div',
+            { key: 'key', className: 'dsh-dsc-api-note' },
+            h('span', null, keyBanner),
+            h('button', { type: 'button', onClick: () => void refreshKey() }, t('settings.apiKeyRefresh')),
+          ),
+        );
+      }
+      if (errorBanner !== null) {
+        notes.push(
+          h(
+            'div',
+            { key: 'error', className: 'dsh-dsc-api-note is-error', role: 'alert' },
+            h('span', null, errorBanner),
+            h('button', { type: 'button', onClick: () => void send('', true) }, t('api.retry')),
+          ),
+        );
+      }
+
+      const renderMessage = (message) => {
+        if (message.role === 'user') {
+          return h(
+            'div',
+            { key: message.id, className: 'dsh-dsc-api-turn is-user' },
+            h('div', { className: 'dsh-dsc-api-bubble' }, message.text),
+          );
+        }
+        const thinking = message.blocks.filter((block) => block.type === 'thinking');
+        const texts = message.blocks.filter((block) => block.type === 'text');
+        return h(
+          'div',
+          { key: message.id, className: 'dsh-dsc-api-turn' },
+          h(
+            'div',
+            { className: 'dsh-dsc-api-answer' },
+            settings.apiShowReasoning === true
+              ? thinking.map((block, index) =>
+                  h(
+                    'details',
+                    { key: 'think-' + index, className: 'dsh-dsc-api-think' },
+                    h(
+                      'summary',
+                      null,
+                      message.status === 'streaming' ? t('api.thinkingRunning') : t('api.thinking'),
+                    ),
+                    h('div', { className: 'dsh-dsc-api-think-body' }, block.thinking),
+                  ),
+                )
+              : null,
+            texts.length === 0 && message.status === 'streaming'
+              ? h('div', { className: 'dsh-dsc-api-meta' }, t('api.thinkingRunning'))
+              : null,
+            texts.map((block, index) =>
+              h(
+                'div',
+                { key: 'text-' + index },
+                apiTextSegments(block.text).map((segment, segmentIndex) =>
+                  segment.kind === 'code'
+                    ? h('pre', { key: segmentIndex, className: 'dsh-dsc-api-code' }, h('code', null, segment.text))
+                    : h('div', { key: segmentIndex, className: 'dsh-dsc-api-text' }, segment.text),
+                ),
+              ),
+            ),
+            message.status === 'error' && typeof message.error === 'string'
+              ? h(
+                  'div',
+                  { className: 'dsh-dsc-api-meta is-error' },
+                  apiErrorLabel(
+                    t,
+                    message.error,
+                    typeof message.errorMessage === 'string' ? message.errorMessage : '',
+                  ),
+                )
+              : null,
+          ),
+        );
+      };
+
+      return h(
+        'div',
+        { className: 'dsh-dsc-api' },
+        h(
+          'div',
+          { className: 'dsh-dsc-api-shell', ref: shellRef },
+          h(
+            'aside',
+            { className: 'dsh-dsc-api-side' + (sideOpen ? ' is-open' : '') },
+            h('div', { className: 'dsh-dsc-api-brand' }, h(ChatGlyph, { size: 22 }), h('span', null, 'DeepSeek')),
+            h(
+              'button',
+              { type: 'button', className: 'dsh-dsc-api-new', onClick: newChat },
+              h('span', { className: 'dsh-dsc-api-new-plus', 'aria-hidden': true }, '+'),
+              h('span', null, t('api.newChat')),
+            ),
+            h(
+              'div',
+              { className: 'dsh-dsc-api-side-list' },
+              groups.length === 0
+                ? h('div', { className: 'dsh-dsc-api-side-empty' }, t('api.emptySide'))
+                : groups.map((group) =>
+                    h(
+                      'div',
+                      { key: group.key, className: 'dsh-dsc-api-group' },
+                      h('div', { className: 'dsh-dsc-api-group-label' }, t('api.group.' + group.key)),
+                      group.items.map((session) =>
+                        h(
+                          'div',
+                          {
+                            key: session.id,
+                            className: 'dsh-dsc-api-item' + (session.id === store.activeId ? ' is-active' : ''),
+                            role: 'button',
+                            tabIndex: 0,
+                            onClick: () => selectSession(session.id),
+                            onKeyDown: (event) => {
+                              if (event.key !== 'Enter' && event.key !== ' ') return;
+                              event.preventDefault();
+                              selectSession(session.id);
+                            },
+                          },
+                          h(
+                            'span',
+                            { className: 'dsh-dsc-api-item-title' },
+                            session.title === '' ? t('api.untitled') : session.title,
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              className: 'dsh-dsc-api-item-del',
+                              title: t('api.delete'),
+                              'aria-label': t('api.delete'),
+                              onClick: (event) => {
+                                event.stopPropagation();
+                                removeSession(session.id);
+                              },
+                            },
+                            '\u00d7',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+            ),
+            h('div', { className: 'dsh-dsc-api-side-foot' }, h('span', null, providerLabel)),
+          ),
+          h(
+            'div',
+            { className: 'dsh-dsc-api-main' },
+            h(
+              'div',
+              { className: 'dsh-dsc-api-top' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-collapse',
+                  title: sideOpen ? t('api.collapse') : t('api.expandSide'),
+                  'aria-label': sideOpen ? t('api.collapse') : t('api.expandSide'),
+                  onClick: () => setSideOpen((open) => !open),
+                },
+                h(SidebarGlyph, { size: 16 }),
+              ),
+              h(
+                'div',
+                { className: 'dsh-dsc-api-top-tools' },
+                h(
+                  'select',
+                  {
+                    className: 'dsh-dsc-api-ghost',
+                    value: effectiveProviderId,
+                    title: t('settings.apiProvider'),
+                    'aria-label': t('settings.apiProvider'),
+                    onChange: (event) => updateSetting('apiProviderId', event.target.value),
+                  },
+                  h('option', { value: 'official' }, t('settings.apiProvider.official')),
+                  providers.map((provider) => h('option', { key: provider.id, value: provider.id }, provider.name)),
+                ),
+                h(
+                  'select',
+                  {
+                    className: 'dsh-dsc-api-ghost',
+                    value: selectedModel,
+                    title: t('settings.apiModel'),
+                    'aria-label': t('settings.apiModel'),
+                    onChange: (event) => updateSetting('apiModel', event.target.value),
+                  },
+                  modelOptions.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+                ),
+              ),
+            ),
+            notes.length > 0 ? h('div', { className: 'dsh-dsc-api-notes' }, notes) : null,
+            messages.length === 0
+              ? h(
+                  'div',
+                  { className: 'dsh-dsc-api-welcome' },
+                  h('div', { className: 'dsh-dsc-api-welcome-brand' }, h(ChatGlyph, { size: 42 })),
+                  h('h2', { className: 'dsh-dsc-api-welcome-title' }, t('api.welcome')),
+                  h(
+                    'div',
+                    { className: 'dsh-dsc-api-meta' },
+                    t(customEndpoint ? 'api.providerNotice' : 'api.costNotice'),
+                  ),
+                  h('div', { className: 'dsh-dsc-api-welcome-card' }, composer),
+                )
+              : h(
+                  React.Fragment,
+                  null,
+                  h(
+                    'div',
+                    { className: 'dsh-dsc-api-stage', ref: listRef },
+                    h('div', { className: 'dsh-dsc-api-thread' }, messages.map(renderMessage)),
+                  ),
+                  h('div', { className: 'dsh-dsc-api-dock' }, composer),
+                ),
+          ),
+        ),
+      );
+    }
+
+    function SendGlyph({ size = 16 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, focusable: false },
+        h('path', {
+          d: 'M12 19V5M6 11l6-6 6 6',
+          stroke: 'currentColor',
+          strokeWidth: 2,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+      );
+    }
+
+    function StopGlyph({ size = 12 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'currentColor', 'aria-hidden': true, focusable: false },
+        h('rect', { x: 6, y: 6, width: 12, height: 12, rx: 2 }),
+      );
+    }
+
+    function SidebarGlyph({ size = 16 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, focusable: false },
+        h('rect', {
+          x: 3.5,
+          y: 4.5,
+          width: 17,
+          height: 15,
+          rx: 2.5,
+          stroke: 'currentColor',
+          strokeWidth: 1.6,
+        }),
+        h('path', { d: 'M9.5 4.5v15', stroke: 'currentColor', strokeWidth: 1.6 }),
       );
     }
 
@@ -15024,6 +15543,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiErrorFromResponse,
         apiErrorLabel,
         apiKeySourceLabel,
+        apiGroupSessions,
+        apiSessionGroupKey,
         apiCustomModelList,
         normalizeCustomModelId,
         isRetryableApiError,

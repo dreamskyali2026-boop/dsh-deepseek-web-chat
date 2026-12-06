@@ -181,6 +181,8 @@ const {
   apiErrorFromResponse,
   apiErrorLabel,
   apiKeySourceLabel,
+  apiGroupSessions,
+  apiSessionGroupKey,
   apiCustomModelList,
   normalizeCustomModelId,
   isRetryableApiError,
@@ -1036,7 +1038,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.9.1');
+  assert.equal(parsed.version, '3.0.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2346,7 +2348,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.9.1', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '3.0.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3792,8 +3794,11 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
     });
     const flat = JSON.stringify(panel);
     assert.match(flat, /dsh-dsc-api/);
-    assert.match(flat, /dsh-dsc-api-bar/);
-    assert.match(flat, /dsh-dsc-api-composer/);
+    assert.match(flat, /dsh-dsc-api-shell/);
+    assert.match(flat, /dsh-dsc-api-side/);
+    assert.match(flat, /dsh-dsc-api-card/);
+    assert.match(flat, /dsh-dsc-api-welcome/);
+    assert.match(flat, /api\.welcome/);
     assert.match(flat, /api\.placeholder/);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
@@ -3878,6 +3883,82 @@ test('custom endpoint key label explains the plugin key requirement', () => {
   );
 });
 
+test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  const now = Date.now();
+  window.localStorage.setItem(
+    'dsh-deepseek-web-chat.api.v1',
+    JSON.stringify({
+      version: 1,
+      activeId: 'chat-abc123',
+      sessions: [
+        {
+          id: 'chat-abc123',
+          title: '你好',
+          createdAt: now - 2000,
+          updatedAt: now - 1000,
+          model: 'deepseek-flash',
+          messages: [
+            { id: 'u-1', role: 'user', text: '你好', createdAt: now - 2000 },
+            {
+              id: 'a-1',
+              role: 'assistant',
+              blocks: [
+                { type: 'thinking', thinking: '先打个招呼' },
+                { type: 'text', text: '你好呀，有什么可以帮你？' },
+              ],
+              status: 'done',
+              createdAt: now - 1000,
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({ t, settings: normalizeSettings({ chatSource: 'api' }), updateSetting() {} });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api-side/);
+    assert.match(flat, /dsh-dsc-api-group/);
+    assert.match(flat, /api\.group\.today/);
+    assert.match(flat, /dsh-dsc-api-thread/);
+    assert.match(flat, /dsh-dsc-api-bubble/);
+    assert.match(flat, /dsh-dsc-api-think/);
+    assert.match(flat, /你好呀，有什么可以帮你？/);
+    assert.match(flat, /dsh-dsc-api-dock/);
+    assert.equal(flat.includes('dsh-dsc-api-welcome'), false);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+    stateIndex = 0;
+    states.length = 0;
+  }
+});
+
 test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
   const previousWindow = globalThis.window;
   globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
@@ -3928,8 +4009,36 @@ test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
     assert.match(flat, /api\.providerNotice/);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
-    assert.match(flat, /dsh-dsc-api-toggle/);
+    assert.match(flat, /dsh-dsc-api-pill/);
   } finally {
     globalThis.window = previousWindow;
   }
+});
+
+test('api conversation groups bucket sessions by age', () => {
+  const noon = (dayOffset) => new Date(2026, 11, 6, 12, 0, 0).getTime() - dayOffset * 24 * 60 * 60 * 1000;
+  const now = noon(0);
+  assert.equal(apiSessionGroupKey(noon(0), now), 'today');
+  assert.equal(apiSessionGroupKey(noon(1), now), 'yesterday');
+  assert.equal(apiSessionGroupKey(noon(3), now), 'week');
+  assert.equal(apiSessionGroupKey(noon(10), now), 'month');
+  assert.equal(apiSessionGroupKey(noon(40), now), 'older');
+
+  const groups = apiGroupSessions(
+    [
+      { id: 'a', updatedAt: noon(3) },
+      { id: 'b', updatedAt: noon(0) },
+      { id: 'c', updatedAt: noon(1) },
+      { id: 'd', updatedAt: noon(40) },
+    ],
+    now,
+  );
+  assert.deepEqual(
+    groups.map((group) => group.key),
+    ['today', 'yesterday', 'week', 'older'],
+  );
+  assert.deepEqual(
+    groups.map((group) => group.items.map((item) => item.id)),
+    [['b'], ['c'], ['a'], ['d']],
+  );
 });

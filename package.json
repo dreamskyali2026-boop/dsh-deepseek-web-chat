@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-deepseek-web-chat",
-  "version": "2.9.1",
+  "version": "3.0.0",
   "private": false,
   "type": "module",
   "author": "Dream",
