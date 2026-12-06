@@ -17,6 +17,7 @@ const {
   normalizeCustomBaseUrl,
   customMessagesUrl,
   buildUpstreamRequest,
+  MAX_SYSTEM_CHARS,
   openAiToAnthropicStream,
   responsesToAnthropicStream,
   mapOpenAiStop,
@@ -1047,4 +1048,46 @@ test('chat uses a stored provider URL, protocol and its own key', async () => {
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('a custom provider request carries the client system note per protocol', () => {
+  const base = {
+    model: 'relay-model',
+    messages: [{ role: 'user', content: 'hi' }],
+    system: '当前日期：2026-12-07（星期日）',
+  };
+  const anthropic = buildUpstreamRequest({
+    ...base,
+    providerId: '__legacy',
+    baseUrl: 'https://relay.example/v1',
+    protocol: 'anthropic',
+  });
+  assert.equal(anthropic.body.system, '当前日期：2026-12-07（星期日）');
+
+  const openai = buildUpstreamRequest({
+    ...base,
+    providerId: '__legacy',
+    baseUrl: 'https://relay.example/v1',
+    protocol: 'openai',
+  });
+  assert.deepEqual(openai.body.messages[0], { role: 'system', content: '当前日期：2026-12-07（星期日）' });
+
+  const responses = buildUpstreamRequest({
+    ...base,
+    providerId: '__legacy',
+    baseUrl: 'https://relay.example/v1',
+    protocol: 'openai-responses',
+  });
+  assert.equal(responses.body.instructions, '当前日期：2026-12-07（星期日）');
+
+  const official = buildUpstreamRequest({ ...base, providerId: 'official' }, null);
+  assert.equal(JSON.stringify(official.body).includes('当前日期'), false);
+
+  const payload = normalizeChatPayload({
+    model: 'deepseek-flash',
+    messages: [{ role: 'user', content: 'hi' }],
+    system: 'x'.repeat(MAX_SYSTEM_CHARS + 1),
+  });
+  assert.equal(payload.system, '');
+  assert.equal(normalizeChatPayload({ model: 'deepseek-flash', messages: [{ role: 'user', content: 'hi' }], system: '  ok  ' }).system, 'ok');
 });

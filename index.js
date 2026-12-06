@@ -49,6 +49,8 @@ const API_SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。
 const MAX_CHAT_BODY_BYTES = 1500000;
 /** Largest total text carried by one chat request. */
 const MAX_CHAT_CHARS = 400000;
+/** Bound for the optional date/context system note on custom providers. */
+const MAX_SYSTEM_CHARS = 2000;
 /** Largest message count in one chat request. */
 const MAX_CHAT_MESSAGES = 200;
 /** Longest model id accepted from the Client half. */
@@ -855,6 +857,13 @@ async function readChatBody(request) {
  */
 function normalizeChatPayload(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const system = (() => {
+    if (typeof raw.system !== 'string') return '';
+    const value = raw.system.trim();
+    if (value === '' || value.length > MAX_SYSTEM_CHARS) return '';
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)) return '';
+    return value;
+  })();
   const model = typeof raw.model === 'string' ? raw.model.trim() : '';
   if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) return null;
   const legacy = typeof raw.providerId !== 'string' && raw.endpoint === 'custom';
@@ -887,6 +896,7 @@ function normalizeChatPayload(raw) {
     providerId,
     baseUrl,
     protocol,
+    system,
     model,
     messages,
     thinking: raw.thinking === true,
@@ -1038,16 +1048,19 @@ function buildUpstreamRequest(payload, provider) {
     let body;
     if (protocol === 'openai') {
       body = { model: payload.model, messages: toOpenAiMessages(messages), stream: true };
+      if (payload.system !== '') body.messages = [{ role: 'system', content: payload.system }, ...body.messages];
       if (payload.thinking === true) body.reasoning_effort = 'high';
       if (payload.search === true) body.web_search_options = {};
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     } else if (protocol === 'openai-responses') {
       body = { model: payload.model, input: toOpenAiMessages(messages), stream: true };
+      if (payload.system !== '') body.instructions = payload.system;
       if (payload.thinking === true) body.reasoning = { effort: 'high' };
       if (payload.search === true) body.tools = [{ type: 'web_search' }];
       if (payload.maxTokens !== null) body.max_output_tokens = payload.maxTokens;
     } else {
       body = { model: payload.model, messages, stream: true, max_tokens: 8192 };
+      if (payload.system !== '') body.system = payload.system;
       if (payload.thinking === true) body.thinking = { type: 'enabled', budget_tokens: 2048 };
       if (payload.search === true) body.tools = [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }];
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
@@ -1487,6 +1500,7 @@ export const __test = {
   normalizeApiKeyValue,
   describeKeyState,
   normalizeProviderModels,
+  MAX_SYSTEM_CHARS,
   sanitizeProviderRow,
   handleProvidersRequest,
   PROVIDERS_ROUTE_PATH,

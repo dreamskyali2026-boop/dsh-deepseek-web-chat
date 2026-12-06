@@ -169,6 +169,7 @@ const {
   API_MODELS,
   apiRouteUrl,
   apiReminder,
+  apiSystemPrompt,
   apiReplyText,
   apiTextSegments,
   applyApiEvent,
@@ -1040,7 +1041,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '3.1.1');
+  assert.equal(parsed.version, '3.2.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2350,7 +2351,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '3.1.1', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '3.2.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -4202,4 +4203,16 @@ test('settings dialog renders the DSH-style model provider cards', () => {
     window.localStorage.removeItem('dsh-deepseek-web-chat.settings.v1');
     globalThis.window = previousWindow;
   }
+});
+
+test('custom providers receive a dated system note', () => {
+  const now = new Date(2026, 11, 7, 10, 0, 0);
+  const zh = apiSystemPrompt('zh', now);
+  assert.match(zh, /^当前日期：2026-12-07（星期一）/);
+  assert.match(zh, /联网搜索/);
+  assert.match(zh, /来源/);
+  const en = apiSystemPrompt('en', now);
+  assert.match(en, /^Current date: 2026-12-07 \(Monday\)/);
+  assert.match(en, /search/);
+  assert.equal(apiSystemPrompt('zh', now).includes('2025'), false);
 });

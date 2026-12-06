@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.1.1';
+    const PLUGIN_VERSION = '3.2.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -5880,6 +5880,38 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return [stamp, (chinese ? zhWeek : enWeek)[date.getDay()], '', 'Web', chinese ? '中文' : 'English'].join(',');
     }
 
+    /**
+     * Date context for custom providers. Official requests get `latest_reminder`,
+     * but a gateway has no such field, so the model would otherwise guess the date
+     * (and search for the wrong day).
+     * @param locale - `zh` or `en`.
+     * @param now - request time.
+     * @returns a one-line system note with date, weekday and time zone.
+     */
+    function apiSystemPrompt(locale, now) {
+      const date = now instanceof Date ? now : new Date(now === undefined ? apiNow() : now);
+      const pad = (value) => String(value).padStart(2, '0');
+      const stamp = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+      const zhWeek = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+      const enWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      let zone = '';
+      try {
+        zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+      } catch (error) {
+        zone = '';
+      }
+      if (locale === 'zh') {
+        return (
+          '当前日期：' + stamp + '（' + zhWeek[date.getDay()] + '）' + (zone === '' ? '' : '，时区 ' + zone) +
+          '。涉及实时信息（天气、新闻、价格等）时，请按这个日期联网搜索，并在回答中注明来源与发布时间。'
+        );
+      }
+      return (
+        'Current date: ' + stamp + ' (' + enWeek[date.getDay()] + ')' + (zone === '' ? '' : ', time zone ' + zone) +
+        '. For time-sensitive facts (weather, news, prices), search for this date and cite sources and publication dates.'
+      );
+    }
+
     /** Visible text of one assistant message. */
     function apiReplyText(message) {
       if (message === null || typeof message !== 'object') return '';
@@ -6634,6 +6666,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             locale,
             reminder: !customEndpoint,
           }),
+          ...(customEndpoint ? { system: apiSystemPrompt(locale, new Date()) } : {}),
         };
 
         let response = null;
@@ -15896,6 +15929,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         API_MODELS,
         apiRouteUrl,
         apiReminder,
+        apiSystemPrompt,
         apiReplyText,
         apiTextSegments,
         applyApiEvent,
