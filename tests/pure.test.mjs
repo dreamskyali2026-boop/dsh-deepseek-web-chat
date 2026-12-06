@@ -165,6 +165,23 @@ const {
   updateStatusText,
   fetchLatestVersion,
   refreshUpdate,
+  ApiChat,
+  API_MODELS,
+  apiRouteUrl,
+  apiReminder,
+  apiReplyText,
+  apiTextSegments,
+  applyApiEvent,
+  buildApiMessages,
+  normalizeApiStore,
+  normalizeApiSession,
+  loadApiStore,
+  saveApiStore,
+  createApiSession,
+  apiErrorFromResponse,
+  apiErrorLabel,
+  isRetryableApiError,
+  readApiSse,
 } = plugin.__test;
 
 const t = (key, values = {}) =>
@@ -1016,7 +1033,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.4.1');
+  assert.equal(parsed.version, '2.5.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2326,7 +2343,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.4.1', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '2.5.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3450,4 +3467,337 @@ test('the cover toggles only while the shortcut is enabled', () => {
   assert.equal(toggleBossVisible(), false);
   assert.equal(getBossVisible(), false);
   saveSettings(normalizeSettings({}));
+});
+
+/* ------------------------- API chat mode (V2.5) ------------------------- */
+
+test('api reminder carries the official date, weekday, Web and language', () => {
+  const date = new Date(2026, 11, 6, 12, 0, 0);
+  assert.equal(apiReminder('zh', date), '2026-12-06,星期日,,Web,中文');
+  assert.equal(apiReminder('en', date), '2026-12-06,Sunday,,Web,English');
+});
+
+test('api reply text joins visible text blocks only', () => {
+  assert.equal(
+    apiReplyText({
+      blocks: [
+        { type: 'thinking', thinking: '内部' },
+        { type: 'text', text: '第一段' },
+        { type: 'text', text: '第二段' },
+      ],
+    }),
+    '第一段第二段',
+  );
+  assert.equal(apiReplyText(null), '');
+});
+
+test('api request messages keep only complete rounds and respect the turn limit', () => {
+  const session = {
+    messages: [
+      { id: 'u1', role: 'user', text: 'first' },
+      {
+        id: 'a1',
+        role: 'assistant',
+        status: 'done',
+        blocks: [
+          { type: 'thinking', thinking: '不应进入上下文' },
+          { type: 'text', text: 'answer one' },
+        ],
+      },
+      { id: 'u2', role: 'user', text: 'failed question' },
+      { id: 'a2', role: 'assistant', status: 'error', blocks: [] },
+      { id: 'u3', role: 'user', text: 'second' },
+      { id: 'a3', role: 'assistant', status: 'stopped', blocks: [{ type: 'text', text: 'partial' }] },
+    ],
+  };
+  const all = buildApiMessages(session, 'current', { turns: 20, locale: 'zh', now: new Date(2026, 11, 6) });
+  assert.equal(all[0].role, 'latest_reminder');
+  assert.equal(all[0].content, '2026-12-06,星期日,,Web,中文');
+  assert.deepEqual(all.slice(1), [
+    { role: 'user', content: 'first' },
+    { role: 'assistant', content: [{ type: 'text', text: 'answer one' }] },
+    { role: 'user', content: 'second' },
+    { role: 'assistant', content: [{ type: 'text', text: 'partial' }] },
+    { role: 'user', content: 'current' },
+  ]);
+
+  const lastOnly = buildApiMessages(session, 'current', { turns: 1, locale: 'en', now: new Date(2026, 11, 6) });
+  assert.deepEqual(lastOnly.slice(1), [
+    { role: 'user', content: 'second' },
+    { role: 'assistant', content: [{ type: 'text', text: 'partial' }] },
+    { role: 'user', content: 'current' },
+  ]);
+});
+
+test('api streaming events merge text, thinking signatures, usage and title', () => {
+  let reply = { id: 'a', role: 'assistant', blocks: [], status: 'streaming' };
+  reply = applyApiEvent(reply, { type: 'message_start', message: { usage: { input_tokens: 12 } } });
+  reply = applyApiEvent(reply, { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } });
+  reply = applyApiEvent(reply, { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: '想' } });
+  reply = applyApiEvent(reply, { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig' } });
+  reply = applyApiEvent(reply, { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } });
+  reply = applyApiEvent(reply, { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '答' } });
+  reply = applyApiEvent(reply, { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '案' } });
+  reply = applyApiEvent(reply, {
+    type: 'message_delta',
+    delta: { stop_reason: 'end_turn', title: '会话标题' },
+    usage: { output_tokens: 3 },
+  });
+  reply = applyApiEvent(reply, { type: 'message_stop' });
+
+  assert.equal(reply.blocks[0].thinking, '想');
+  assert.equal(reply.blocks[0].signature, 'sig');
+  assert.equal(reply.blocks[1].text, '答案');
+  assert.equal(reply.stopReason, 'end_turn');
+  assert.equal(reply.title, '会话标题');
+  assert.deepEqual(reply.usage, { output_tokens: 3 });
+  assert.equal(reply.done, true);
+  assert.equal(apiReplyText(reply), '答案');
+});
+
+test('api text segments split fenced code from prose', () => {
+  assert.deepEqual(apiTextSegments('前言\n```js\nconst a = 1;\n```\n后记'), [
+    { kind: 'text', text: '前言\n' },
+    { kind: 'code', lang: 'js', text: 'const a = 1;\n' },
+    { kind: 'text', text: '\n后记' },
+  ]);
+  assert.deepEqual(apiTextSegments('纯文本'), [{ kind: 'text', text: '纯文本' }]);
+  assert.deepEqual(apiTextSegments(''), []);
+});
+
+test('api store normalization prunes, sorts and settles streaming replies', () => {
+  const store = normalizeApiStore({
+    activeId: 'missing',
+    sessions: [
+      {
+        id: 'chat-old',
+        createdAt: 10,
+        updatedAt: 20,
+        messages: [
+          { id: 'u', role: 'user', text: 'hi' },
+          { id: 'a', role: 'assistant', status: 'streaming', blocks: [{ type: 'text', text: 'x' }] },
+        ],
+      },
+      {
+        id: 'chat-new',
+        createdAt: 30,
+        updatedAt: 40,
+        title: '  标题  ',
+        messages: [{ id: 'u2', role: 'user', text: 'hello' }],
+      },
+      { id: 'bad id with spaces', messages: [] },
+    ],
+  });
+  assert.equal(store.sessions.length, 2);
+  assert.equal(store.sessions[0].id, 'chat-new');
+  assert.equal(store.sessions[0].title, '标题');
+  assert.equal(store.activeId, 'chat-new');
+  const old = store.sessions.find((session) => session.id === 'chat-old');
+  assert.equal(old.messages[1].status, 'stopped');
+});
+
+test('api store round-trips through local storage', () => {
+  const session = createApiSession('deepseek-flash');
+  session.messages.push({ id: 'u', role: 'user', text: '你好', createdAt: 1 });
+  saveApiStore({ version: 1, activeId: session.id, sessions: [session] });
+  const loaded = loadApiStore();
+  assert.equal(loaded.activeId, session.id);
+  assert.equal(loaded.sessions[0].messages[0].text, '你好');
+  assert.equal(loaded.sessions[0].model, 'deepseek-flash');
+});
+
+test('api error mapping classifies statuses and retryability', () => {
+  assert.deepEqual(apiErrorFromResponse(401, { error: 'key-missing' }), { code: 'key-missing', message: '' });
+  assert.equal(apiErrorFromResponse(402, { error: 'quota', message: '余额不足' }).message, '余额不足');
+  assert.equal(apiErrorFromResponse(413, null).code, 'too-large');
+  assert.equal(apiErrorFromResponse(429, null).code, 'rate-limited');
+  assert.equal(apiErrorFromResponse(503, null).code, 'server-busy');
+  assert.equal(apiErrorFromResponse(500, null).code, 'server-busy');
+  assert.equal(apiErrorFromResponse(404, null).code, 'upstream');
+
+  assert.equal(isRetryableApiError('network'), true);
+  assert.equal(isRetryableApiError('rate-limited'), true);
+  assert.equal(isRetryableApiError('server-busy'), true);
+  assert.equal(isRetryableApiError('key-invalid'), false);
+  assert.equal(isRetryableApiError('quota'), false);
+  assert.equal(isRetryableApiError('too-large'), false);
+});
+
+test('api error labels resolve through the plugin dictionary', () => {
+  assert.equal(apiErrorLabel(t, 'key-missing', ''), 'api.error.keyMissing');
+  assert.equal(apiErrorLabel(t, 'quota', ''), 'api.error.quota');
+  assert.equal(apiErrorLabel(t, 'unsupported', ''), 'api.error.host');
+  assert.equal(apiErrorLabel(t, 'upstream', 'boom'), 'api.error.other(message=boom)');
+});
+
+test('api SSE parser handles events, multi-line data, comments and malformed frames', async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: message_start\n'));
+      controller.enqueue(encoder.encode('data: {"type":"message_start"}\n\n'));
+      controller.enqueue(encoder.encode(': keep-alive\n\n'));
+      controller.enqueue(encoder.encode('event: content_block_delta\n'));
+      controller.enqueue(encoder.encode('data: {"type":"content_block_delta",\n'));
+      controller.enqueue(encoder.encode('data: "index":0}\n\n'));
+      controller.enqueue(encoder.encode('data: not-json\n\n'));
+      controller.enqueue(encoder.encode('data: {"type":"message_stop"}\n\n'));
+      controller.close();
+    },
+  });
+  const frames = [];
+  for await (const frame of readApiSse(stream)) frames.push(frame);
+  assert.deepEqual(frames.map((frame) => frame.event), [
+    'message_start',
+    'content_block_delta',
+    'message',
+    'message',
+  ]);
+  assert.equal(frames[0].data.type, 'message_start');
+  assert.deepEqual(frames[1].data, { type: 'content_block_delta', index: 0 });
+  assert.equal(frames[2].data.type, 'error');
+  assert.equal(frames[3].data.type, 'message_stop');
+});
+
+test('api route URLs stay document-relative', () => {
+  assert.ok(apiRouteUrl('api/deepseek-web-chat.chat').endsWith('/api/deepseek-web-chat.chat'));
+  assert.ok(API_MODELS.some((model) => model.id === 'deepseek-flash'));
+  assert.ok(API_MODELS.some((model) => model.id === 'deepseek-v4-pro'));
+});
+
+test('settings default to web and accept the api fields', () => {
+  const settings = normalizeSettings({});
+  assert.equal(settings.chatSource, 'web');
+  assert.equal(settings.apiModel, 'deepseek-flash');
+  assert.equal(settings.apiThinking, false);
+  assert.equal(settings.apiSearch, false);
+  assert.equal(settings.apiHistoryTurns, 20);
+  assert.equal(settings.apiAutoTitle, true);
+
+  const api = normalizeSettings({
+    chatSource: 'api',
+    apiModel: 'deepseek-v4-pro',
+    apiThinking: true,
+    apiSearch: true,
+    apiHistoryTurns: 999,
+  });
+  assert.equal(api.chatSource, 'api');
+  assert.equal(api.apiModel, 'deepseek-v4-pro');
+  assert.equal(api.apiThinking, true);
+  assert.equal(api.apiSearch, true);
+  assert.equal(api.apiHistoryTurns, 60);
+});
+
+test('API mode renders the local chat surface instead of the embedded page', () => {
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      if (index === 0) states[index] = true; // opened
+      if (index === 3) states[index] = 'ready'; // phase
+      if (index === 13) states[index] = 'in'; // auth state
+      if (index === 14) states[index] = false; // onboarding
+      if (index === 15) states[index] = normalizeSettings({ chatSource: 'api', apiModel: 'deepseek-flash' });
+      if (index === 16) states[index] = false; // settings dialog
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  try {
+    const panel = ChatPanel({
+      back() {},
+      open() {},
+      delivery: {
+        deliver() {
+          return { ok: false, reason: 'no-session' };
+        },
+        restore() {
+          return false;
+        },
+        currentSessionId() {
+          return 's1';
+        },
+      },
+      listTargets() {
+        return [{ id: 's1', title: '当前会话' }];
+      },
+      t,
+      usePanelInfo(selector) {
+        return selector({ activePanelId: 'deepseek-web-chat' });
+      },
+    });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /"style":{"display":"none"}/);
+    assert.equal(flat.includes('dsh-dsc-webview'), false);
+    assert.equal(flat.includes('dsh-dsc-handoff'), false);
+    assert.equal(flat.includes('dsh-dsc-auth'), false);
+    assert.match(flat, /"chatSource":"api"/);
+  } finally {
+    globalThis.window = previousWindow;
+  }
+});
+
+test('ApiChat renders its toolbar, empty state and composer', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({
+      t,
+      settings: normalizeSettings({ chatSource: 'api', apiThinking: true, apiSearch: true }),
+      updateSetting() {},
+    });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api/);
+    assert.match(flat, /dsh-dsc-api-bar/);
+    assert.match(flat, /dsh-dsc-api-composer/);
+    assert.match(flat, /api\.placeholder/);
+    assert.match(flat, /api\.thinking/);
+    assert.match(flat, /api\.search/);
+    assert.match(flat, /api\.empty/);
+    assert.match(flat, /api\.send/);
+    assert.match(flat, /api\.newChat/);
+  } finally {
+    globalThis.window = previousWindow;
+  }
 });

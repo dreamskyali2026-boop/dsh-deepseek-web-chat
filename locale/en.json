@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Web Chat",
-    "description": "Open DeepSeek Web Chat inside Harness and hand the conversation off to the current task."
+    "description": "Open DeepSeek Web Chat inside Harness, or switch to the official DeepSeek API chat when the web quota runs out; preview and hand the conversation off to the current task."
   }
 }

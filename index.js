@@ -19,6 +19,32 @@ const MAX_ID_CHARS = 200;
 /** Upper bound on one observation, so a stuck session cannot pin the route. */
 const QUERY_TIMEOUT_MS = 8000;
 
+/* ------------------------------------------------------------------ */
+/* API chat mode (V2.5): the panel may talk to DeepSeek's official API */
+/* through this Host half, so the browser never holds the API key.     */
+/* ------------------------------------------------------------------ */
+
+/** Authenticated routes the Client half uses for the API chat mode. */
+const CHAT_ROUTE_PATH = '/api/deepseek-web-chat.chat';
+const MODELS_ROUTE_PATH = '/api/deepseek-web-chat.models';
+const KEY_ROUTE_PATH = '/api/deepseek-web-chat.key';
+/** Official API origin and the Anthropic-compatible Messages endpoint. */
+const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com';
+const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
+const DEEPSEEK_MODELS_URL = DEEPSEEK_API_ORIGIN + '/models';
+/** Credential reference shared with the Harness DeepSeek card. */
+const API_KEY_REF = 'DEEPSEEK_API_KEY';
+/** The official demo's one-line identity prompt; keeping it short is what makes API chat fast. */
+const API_SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。';
+/** Largest chat request accepted from the Client half. */
+const MAX_CHAT_BODY_BYTES = 1500000;
+/** Largest total text carried by one chat request. */
+const MAX_CHAT_CHARS = 400000;
+/** Largest message count in one chat request. */
+const MAX_CHAT_MESSAGES = 200;
+/** Longest model id accepted from the Client half. */
+const MAX_MODEL_CHARS = 40;
+
 /** Hard dependency: without the browser carrier there is no route to answer. */
 export const inject = ['connection'];
 
@@ -36,6 +62,36 @@ export function apply(ctx) {
         fetch: (request) => handleMessageRequest(ctx, request),
       }),
     'deepseek-web-chat: assistant message route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: CHAT_ROUTE_PATH,
+        methods: ['POST'],
+        requestBody: 'streaming',
+        fetch: (request) => handleChatRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api chat route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: MODELS_ROUTE_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: (request) => handleModelsRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api models route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: KEY_ROUTE_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: (request) => handleKeyRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api key route',
   );
 }
 
@@ -250,9 +306,360 @@ async function readTitle(query, sessionId, signal) {
  * Build one JSON failure response.
  * @param status - HTTP status the Client maps onto a user-facing code.
  * @param error - stable machine code.
+ * @param message - optional short upstream detail.
  */
-function failure(status, error) {
-  return Response.json({ ok: false, error }, { status, headers: { 'cache-control': 'no-store' } });
+function failure(status, error, message) {
+  const payload = { ok: false, error };
+  if (typeof message === 'string' && message !== '') payload.message = message;
+  return Response.json(payload, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-export const __test = { ROUTE_PATH, MAX_TEXT_CHARS, handleMessageRequest, readJsonBody, isId };
+/* ------------------------- API chat mode (V2.5) ------------------------- */
+
+/**
+ * Resolve the shared DeepSeek API key through the credentials service.
+ * @param ctx - Host plugin context.
+ * @returns `{ value }`, `{ missing: true }` or `{ unsupported: true }`.
+ */
+async function resolveApiKey(ctx) {
+  const credentials = ctx.get('credentials');
+  if (credentials === undefined || credentials === null || typeof credentials.resolve !== 'function') {
+    return { unsupported: true };
+  }
+  try {
+    const hit = await credentials.resolve(API_KEY_REF);
+    const value = hit !== null && typeof hit === 'object' && typeof hit.value === 'string' ? hit.value.trim() : '';
+    return value === '' ? { missing: true } : { value };
+  } catch (error) {
+    return { missing: true };
+  }
+}
+
+/**
+ * Proxy one streamed Messages request to the official API.
+ * The browser owns the conversation state; this half owns the key and the wire.
+ * @param ctx - Host plugin context.
+ * @param request - streaming POST request from the Client half.
+ * @returns an SSE Response, or a small JSON failure.
+ */
+async function handleChatRequest(ctx, request) {
+  if (typeof globalThis.fetch !== 'function') return failure(503, 'unsupported');
+  const raw = await readChatBody(request);
+  if (raw === null) return failure(400, 'invalid-request');
+  const payload = normalizeChatPayload(raw);
+  if (payload === null) return failure(400, 'invalid-request');
+
+  const key = await resolveApiKey(ctx);
+  if (key.unsupported === true) return failure(503, 'unsupported');
+  if (key.missing === true) return failure(401, 'key-missing');
+
+  let upstream;
+  try {
+    upstream = await globalThis.fetch(DEEPSEEK_MESSAGES_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'text/event-stream',
+        'x-api-key': key.value,
+      },
+      body: JSON.stringify(buildUpstreamBody(payload)),
+      redirect: 'error',
+      signal: request.signal,
+    });
+  } catch (error) {
+    if (request.signal.aborted) return failure(499, 'aborted');
+    return failure(502, 'network');
+  }
+
+  if (!upstream.ok) {
+    const text = await upstream.text().catch(() => '');
+    return upstreamFailure(upstream.status, text);
+  }
+  const contentType = upstream.headers.get('content-type') ?? '';
+  if (upstream.body === null || upstream.body === undefined || !contentType.includes('text/event-stream')) {
+    return failure(502, 'protocol');
+  }
+  return new Response(upstream.body, {
+    status: 200,
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-accel-buffering': 'no',
+    },
+  });
+}
+
+/**
+ * List the models the configured key can use, and double as the key check.
+ * @param ctx - Host plugin context.
+ * @param request - GET request from the Client half.
+ * @returns `{ ok, models }` or a small JSON failure.
+ */
+async function handleModelsRequest(ctx, request) {
+  if (typeof globalThis.fetch !== 'function') return failure(503, 'unsupported');
+  const key = await resolveApiKey(ctx);
+  if (key.unsupported === true) return failure(503, 'unsupported');
+  if (key.missing === true) return Response.json(
+    { ok: false, error: 'key-missing', models: [] },
+    { status: 401, headers: { 'cache-control': 'no-store' } },
+  );
+
+  let upstream;
+  try {
+    upstream = await globalThis.fetch(DEEPSEEK_MODELS_URL, {
+      method: 'GET',
+      headers: { accept: 'application/json', authorization: 'Bearer ' + key.value },
+      redirect: 'error',
+      signal: request.signal,
+    });
+  } catch (error) {
+    if (request.signal.aborted) return failure(499, 'aborted');
+    return failure(502, 'network');
+  }
+  if (!upstream.ok) {
+    const text = await upstream.text().catch(() => '');
+    return upstreamFailure(upstream.status, text);
+  }
+  let listing;
+  try {
+    listing = await upstream.json();
+  } catch (error) {
+    return failure(502, 'protocol');
+  }
+  const rows = listing !== null && typeof listing === 'object' && Array.isArray(listing.data) ? listing.data : [];
+  const models = [];
+  for (const row of rows) {
+    if (row === null || typeof row !== 'object' || typeof row.id !== 'string') continue;
+    const id = row.id.slice(0, MAX_MODEL_CHARS);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) continue;
+    const effort = row.effort !== null && typeof row.effort === 'object' ? row.effort : {};
+    models.push({
+      id,
+      name: typeof row.name === 'string' && row.name !== '' ? row.name.slice(0, 80) : id,
+      contextWindow: Number.isFinite(row.context_window) ? row.context_window : null,
+      maxOutputTokens: Number.isFinite(row.max_output_tokens) ? row.max_output_tokens : null,
+      efforts: Array.isArray(effort.supported_levels)
+        ? effort.supported_levels.filter((level) => typeof level === 'string').slice(0, 8)
+        : [],
+      defaultEffort: typeof effort.default_level === 'string' ? effort.default_level : null,
+    });
+  }
+  return Response.json({ ok: true, models, cachedAt: Date.now() }, { headers: { 'cache-control': 'no-store' } });
+}
+
+/**
+ * Report whether the shared DeepSeek key is configured, never its value.
+ * @param ctx - Host plugin context.
+ * @returns `{ ok, supported, configured, source }`.
+ */
+async function handleKeyRequest(ctx) {
+  const credentials = ctx.get('credentials');
+  if (credentials === undefined || credentials === null || typeof credentials.describe !== 'function') {
+    return Response.json(
+      { ok: true, supported: false, configured: false, source: null },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  }
+  try {
+    const info = await credentials.describe(API_KEY_REF);
+    return Response.json(
+      {
+        ok: true,
+        supported: true,
+        configured: info !== null && typeof info === 'object' && info.configured === true,
+        source: info !== null && typeof info === 'object' && typeof info.source === 'string' ? info.source : null,
+      },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  } catch (error) {
+    return Response.json(
+      { ok: true, supported: true, configured: false, source: null },
+      { headers: { 'cache-control': 'no-store' } },
+    );
+  }
+}
+
+/**
+ * Read and bound one chat request body.
+ * @param request - streaming POST request.
+ * @returns the parsed object, or null when missing, oversized or malformed.
+ */
+async function readChatBody(request) {
+  try {
+    const declared = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_CHAT_BODY_BYTES) return null;
+    const raw = await request.text();
+    if (raw.length === 0 || raw.length > MAX_CHAT_BODY_BYTES) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Validate the Client half's chat envelope before any network I/O.
+ * @param raw - parsed request body.
+ * @returns the normalized payload, or null when invalid.
+ */
+function normalizeChatPayload(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+  if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) return null;
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_CHAT_MESSAGES) return null;
+  const messages = [];
+  let chars = 0;
+  for (const item of raw.messages) {
+    const message = normalizeChatMessage(item);
+    if (message === null) return null;
+    chars += contentTextLength(message.content);
+    if (chars > MAX_CHAT_CHARS) return null;
+    messages.push(message);
+  }
+  const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
+  return {
+    model,
+    messages,
+    thinking: raw.thinking === true,
+    search: raw.search === true,
+    title: raw.title === true,
+    maxTokens: maxTokens !== null && maxTokens >= 256 && maxTokens <= 64000 ? maxTokens : null,
+  };
+}
+
+/**
+ * Validate one message from the Client half. Only text is accepted in V2.5.
+ * @param raw - candidate message.
+ * @returns the normalized message, or null.
+ */
+function normalizeChatMessage(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const role = raw.role;
+  if (role === 'latest_reminder') {
+    if (typeof raw.content !== 'string') return null;
+    const text = raw.content.trim();
+    if (text === '' || text.length > 2000) return null;
+    return { role, content: text };
+  }
+  if (role === 'assistant') {
+    const blocks = normalizeTextBlocks(raw.content);
+    return blocks === null ? null : { role, content: blocks };
+  }
+  if (role === 'user') {
+    if (typeof raw.content === 'string') {
+      if (raw.content.length > MAX_CHAT_CHARS) return null;
+      return { role, content: raw.content };
+    }
+    const blocks = normalizeTextBlocks(raw.content);
+    return blocks === null ? null : { role, content: blocks };
+  }
+  return null;
+}
+
+/**
+ * @param content - candidate content block array.
+ * @returns the text blocks without empty entries, or null when unsupported.
+ */
+function normalizeTextBlocks(content) {
+  if (!Array.isArray(content) || content.length === 0 || content.length > 50) return null;
+  const blocks = [];
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') return null;
+    if (block.type !== 'text' || typeof block.text !== 'string') return null;
+    if (block.text !== '') blocks.push({ type: 'text', text: block.text });
+  }
+  return blocks.length === 0 ? null : blocks;
+}
+
+/**
+ * @param content - string or text block array.
+ * @returns total visible character count.
+ */
+function contentTextLength(content) {
+  if (typeof content === 'string') return content.length;
+  let total = 0;
+  for (const block of content) total += block.text.length;
+  return total;
+}
+
+/**
+ * Build the exact upstream request. The Client half never chooses the system
+ * prompt, the safety level, or the stream flag.
+ * @param payload - normalized chat envelope.
+ * @returns the Messages request body.
+ */
+function buildUpstreamBody(payload) {
+  const tools = [{ type: 'deepseek_read_url', name: 'deepseek_read_url' }];
+  if (payload.search === true) tools.push({ type: 'deepseek_web_search', name: 'deepseek_web_search' });
+  const body = {
+    model: payload.model,
+    system: API_SYSTEM_PROMPT,
+    messages: payload.messages,
+    thinking: { type: payload.thinking === true ? 'enabled' : 'disabled' },
+    safety_check: { level: 'high' },
+    tools,
+    stream: true,
+  };
+  if (payload.title === true) body.title = { enabled: true };
+  if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
+  return body;
+}
+
+/**
+ * Map one upstream HTTP failure onto a stable Client-facing code.
+ * @param status - upstream status.
+ * @param text - upstream response text.
+ * @returns a JSON Response.
+ */
+function upstreamFailure(status, text) {
+  const message = sanitizeUpstreamMessage(text);
+  if (status === 401 || status === 403) return failure(401, 'key-invalid', message);
+  if (status === 402) return failure(402, 'quota', message);
+  if (status === 413) return failure(413, 'too-large', message);
+  if (status === 429) return failure(429, 'rate-limited', message);
+  if (status >= 500) return failure(502, 'server-busy', message);
+  return failure(502, 'upstream', message);
+}
+
+/**
+ * Keep an upstream error readable without echoing a whole HTML page.
+ * @param text - raw upstream body.
+ * @returns a bounded single-line message.
+ */
+function sanitizeUpstreamMessage(text) {
+  let message = typeof text === 'string' ? text : '';
+  try {
+    const parsed = JSON.parse(message);
+    if (parsed !== null && typeof parsed === 'object' && parsed.error !== null && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
+      message = parsed.error.message;
+    }
+  } catch (error) {
+    /* A non-JSON body is already a message. */
+  }
+  return message
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+
+export const __test = {
+  ROUTE_PATH,
+  MAX_TEXT_CHARS,
+  handleMessageRequest,
+  readJsonBody,
+  isId,
+  CHAT_ROUTE_PATH,
+  MODELS_ROUTE_PATH,
+  KEY_ROUTE_PATH,
+  MAX_CHAT_CHARS,
+  API_SYSTEM_PROMPT,
+  handleChatRequest,
+  handleModelsRequest,
+  handleKeyRequest,
+  normalizeChatPayload,
+  buildUpstreamBody,
+  resolveApiKey,
+};

@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.4.1';
+    const PLUGIN_VERSION = '2.5.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -88,6 +88,23 @@ window.__ModuleLoader__.load({
       'https://raw.githubusercontent.com/dreamskyali2026-boop/dsh-deepseek-web-chat/main/package.json';
     const UPDATE_TIMEOUT_MS = 8000;
     const UPDATE_TTL_MS = 24 * 60 * 60 * 1000;
+    // --- API chat mode (V2.5) -------------------------------------------
+    // The panel can talk to the official DeepSeek API through the Host half.
+    // The API key never reaches this half: the Host resolves it per request.
+    const API_STORE_KEY = 'dsh-deepseek-web-chat.api.v1';
+    const API_CHAT_ROUTE = 'api/deepseek-web-chat.chat';
+    const API_MODELS_ROUTE = 'api/deepseek-web-chat.models';
+    const API_KEY_ROUTE = 'api/deepseek-web-chat.key';
+    const API_MODELS = Object.freeze([
+      Object.freeze({ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }),
+      Object.freeze({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }),
+    ]);
+    const API_SESSION_LIMIT = 50;
+    const API_MESSAGE_LIMIT = 200;
+    const API_TEXT_LIMIT = 200000;
+    const API_HISTORY_TURNS = 20;
+    const API_HISTORY_MAX = 60;
+    const API_RETRY_DELAY_MS = 900;
     const DEFAULT_SETTINGS = Object.freeze({
       defaultMode: 'all',
       defaultFormat: 'raw',
@@ -105,6 +122,13 @@ window.__ModuleLoader__.load({
       petName: '',
       petScope: 'global',
       bossKey: true,
+      chatSource: 'web',
+      apiModel: 'deepseek-flash',
+      apiThinking: false,
+      apiSearch: false,
+      apiShowReasoning: true,
+      apiHistoryTurns: API_HISTORY_TURNS,
+      apiAutoTitle: true,
     });
     let panelControl = null;
     let pendingQuick = false;
@@ -469,6 +493,18 @@ window.__ModuleLoader__.load({
         petScope:
           raw.petScope === 'panel' || raw.petScope === 'global' ? raw.petScope : DEFAULT_SETTINGS.petScope,
         bossKey: typeof raw.bossKey === 'boolean' ? raw.bossKey : DEFAULT_SETTINGS.bossKey,
+        chatSource: raw.chatSource === 'api' ? 'api' : DEFAULT_SETTINGS.chatSource,
+        apiModel: API_MODELS.some((model) => model.id === raw.apiModel) ? raw.apiModel : DEFAULT_SETTINGS.apiModel,
+        apiThinking: typeof raw.apiThinking === 'boolean' ? raw.apiThinking : DEFAULT_SETTINGS.apiThinking,
+        apiSearch: typeof raw.apiSearch === 'boolean' ? raw.apiSearch : DEFAULT_SETTINGS.apiSearch,
+        apiShowReasoning:
+          typeof raw.apiShowReasoning === 'boolean' ? raw.apiShowReasoning : DEFAULT_SETTINGS.apiShowReasoning,
+        apiHistoryTurns: (() => {
+          const turns = Number(raw.apiHistoryTurns);
+          if (!Number.isFinite(turns)) return DEFAULT_SETTINGS.apiHistoryTurns;
+          return Math.min(API_HISTORY_MAX, Math.max(1, Math.round(turns)));
+        })(),
+        apiAutoTitle: typeof raw.apiAutoTitle === 'boolean' ? raw.apiAutoTitle : DEFAULT_SETTINGS.apiAutoTitle,
       };
     }
 
@@ -2065,6 +2101,52 @@ window.__ModuleLoader__.load({
       'settings.petNameHint': '留空则叫「小鲸」，最多 12 个字。',
       'settings.bossKey': '启用防投屏快捷键',
       'settings.bossKeyHint': 'Ctrl/⌘+Shift+H 把整个窗口换成构建日志画面，再按一次或按 Esc 返回。',
+      'settings.api': 'API 聊天',
+      'settings.apiHint': 'API 模式直接调用 DeepSeek 官方接口，不消耗网页额度，按 token 计费。',
+      'settings.chatSource': '聊天来源',
+      'settings.chatSourceHint': '网页模式加载 chat.deepseek.com；切换不会关闭网页，切回来无需重新登录。',
+      'settings.chatSourceWeb': '网页版',
+      'settings.chatSourceApi': 'API（DeepSeek 官方）',
+      'settings.apiModel': '模型',
+      'settings.apiThinking': '深度思考（DeepThink）',
+      'settings.apiThinkingHint': '开启后先思考再回答，速度稍慢；与网页版开关一致。',
+      'settings.apiSearch': '智能搜索',
+      'settings.apiSearchHint': '允许模型联网搜索并给出引用。',
+      'settings.apiShowReasoning': '显示思考过程',
+      'settings.apiAutoTitle': '自动生成对话标题',
+      'settings.apiHistoryTurns': '上下文轮数',
+      'settings.apiHistoryTurnsHint': '每次请求最多带上的历史问答轮数。',
+      'settings.apiKey': 'API Key',
+      'settings.apiKeyConfigured': '已从 Harness 凭据读取（DEEPSEEK_API_KEY）',
+      'settings.apiKeyMissing': '未配置。请到 设置 → 模型 → DeepSeek 卡片填写。',
+      'settings.apiKeyUnsupported': 'Host 服务未加载或没有凭据服务，请重启 Harness 后重试。',
+      'settings.apiKeyRefresh': '刷新状态',
+      'settings.apiCost': 'API 按 token 计费，与网页额度无关。',
+      'api.newChat': '新对话',
+      'api.untitled': '未命名对话',
+      'api.placeholder': '发消息给 DeepSeek…（Enter 发送，Shift+Enter 换行）',
+      'api.send': '发送',
+      'api.stop': '停止',
+      'api.retry': '重试',
+      'api.thinking': '深度思考',
+      'api.search': '搜索',
+      'api.empty': '开始一段不消耗网页额度的对话。',
+      'api.thinkingLabel': '已深度思考（{seconds} 秒）',
+      'api.thinkingRunning': '正在思考…',
+      'api.session': '对话',
+      'api.delete': '删除对话',
+      'api.confirmDelete': '删除这个对话？',
+      'api.costNotice': 'API 模式按 token 计费。',
+      'api.error.keyMissing': '未找到 DeepSeek API Key，请先在 设置 → 模型 中配置。',
+      'api.error.unauthorized': 'API Key 无效或未配置。',
+      'api.error.quota': '余额不足，请到 platform.deepseek.com 充值。',
+      'api.error.rateLimited': '请求过于频繁，请稍后再试。',
+      'api.error.serverBusy': '服务繁忙，请稍后重试。',
+      'api.error.tooLarge': '请求内容过大。',
+      'api.error.network': '网络不可用，请检查连接后重试。',
+      'api.error.interrupted': '连接中断，已生成的内容已保留。',
+      'api.error.other': '请求失败：{message}',
+      'api.error.host': 'Host 服务未加载，请重启 Harness 后重试。',
     };
 
     const en = {
@@ -2553,6 +2635,55 @@ window.__ModuleLoader__.load({
       'settings.bossKey': 'Enable the presentation cover shortcut',
       'settings.bossKeyHint':
         'Ctrl/⌘+Shift+H swaps the window for a build log; press it again or Esc to return.',
+      'settings.api': 'API chat',
+      'settings.apiHint':
+        'API mode calls the official DeepSeek API directly, outside the web quota, and bills per token.',
+      'settings.chatSource': 'Chat source',
+      'settings.chatSourceHint':
+        'Web keeps loading chat.deepseek.com. Switching does not close the page, so switching back needs no new sign-in.',
+      'settings.chatSourceWeb': 'Web',
+      'settings.chatSourceApi': 'API (DeepSeek official)',
+      'settings.apiModel': 'Model',
+      'settings.apiThinking': 'DeepThink',
+      'settings.apiThinkingHint':
+        'Think before answering; a little slower. Mirrors the toggle on the web page.',
+      'settings.apiSearch': 'Smart search',
+      'settings.apiSearchHint': 'Let the model search the web and cite sources.',
+      'settings.apiShowReasoning': 'Show the thinking process',
+      'settings.apiAutoTitle': 'Auto-name chats',
+      'settings.apiHistoryTurns': 'Context turns',
+      'settings.apiHistoryTurnsHint': 'Maximum history question/answer pairs sent with each request.',
+      'settings.apiKey': 'API key',
+      'settings.apiKeyConfigured': 'Read from Harness credentials (DEEPSEEK_API_KEY)',
+      'settings.apiKeyMissing': 'Not configured. Add it in Settings → Models → DeepSeek.',
+      'settings.apiKeyUnsupported': 'The Host half is not loaded or has no credentials service. Restart Harness and try again.',
+      'settings.apiKeyRefresh': 'Refresh status',
+      'settings.apiCost': 'API usage is billed per token, independent of the web quota.',
+      'api.newChat': 'New chat',
+      'api.untitled': 'Untitled chat',
+      'api.placeholder': 'Message DeepSeek… (Enter to send, Shift+Enter for a new line)',
+      'api.send': 'Send',
+      'api.stop': 'Stop',
+      'api.retry': 'Retry',
+      'api.thinking': 'DeepThink',
+      'api.search': 'Search',
+      'api.empty': 'Start a conversation that does not use the web quota.',
+      'api.thinkingLabel': 'Thought for {seconds}s',
+      'api.thinkingRunning': 'Thinking…',
+      'api.session': 'Chat',
+      'api.delete': 'Delete chat',
+      'api.confirmDelete': 'Delete this chat?',
+      'api.costNotice': 'API mode bills per token.',
+      'api.error.keyMissing': 'No DeepSeek API key found. Configure it in Settings → Models.',
+      'api.error.unauthorized': 'The API key is invalid or missing.',
+      'api.error.quota': 'Insufficient balance. Top up at platform.deepseek.com.',
+      'api.error.rateLimited': 'Too many requests. Please try again later.',
+      'api.error.serverBusy': 'The service is busy. Please try again later.',
+      'api.error.tooLarge': 'The request is too large.',
+      'api.error.network': 'Network unavailable. Check the connection and retry.',
+      'api.error.interrupted': 'The connection was interrupted; the partial reply was kept.',
+      'api.error.other': 'Request failed: {message}',
+      'api.error.host': 'The Host half is not loaded. Restart Harness and try again.',
     };
 
     const CSS = `
@@ -4262,6 +4393,281 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   }
   .dsh-dsc-boss-cursor { animation: none; }
 }
+
+/* ---------------------------- API chat (V2.5) ---------------------------- */
+.dsh-dsc-api {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.dsh-dsc-api-sessions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 140px;
+}
+.dsh-dsc-api-select {
+  height: 26px;
+  max-width: 200px;
+  min-width: 0;
+  padding: 0 6px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12px;
+}
+.dsh-dsc-api-select:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.dsh-dsc-api-toggle {
+  height: 26px;
+  padding: 0 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.dsh-dsc-api-toggle:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-toggle[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2));
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+.dsh-dsc-api-toggle:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+.dsh-dsc-api-icon {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.dsh-dsc-api-icon:hover {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 24px;
+}
+.dsh-dsc-api-row {
+  display: flex;
+  min-width: 0;
+}
+.dsh-dsc-api-row-user {
+  justify-content: flex-end;
+}
+.dsh-dsc-api-user {
+  max-width: min(680px, 86%);
+  padding: 9px 12px;
+  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, var(--dsw-alias-border-l2));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dsh-dsc-api-assistant {
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.dsh-dsc-api-thinking {
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  padding: 5px 9px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-dsc-api-thinking > summary {
+  cursor: pointer;
+  user-select: none;
+}
+.dsh-dsc-api-thinking-body {
+  margin-top: 6px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.6;
+}
+.dsh-dsc-api-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.dsh-dsc-api-code {
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre;
+}
+.dsh-dsc-api-meta {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+}
+.dsh-dsc-api-empty {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+.dsh-dsc-api-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-dsc-api-banner-error {
+  color: var(--dsw-alias-state-danger, #c0392b);
+  border-bottom-color: color-mix(in srgb, var(--dsw-alias-state-danger, #c0392b) 30%, transparent);
+}
+.dsh-dsc-api-banner button {
+  height: 24px;
+  padding: 0 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.dsh-dsc-api-banner button:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-base);
+}
+.dsh-dsc-api-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 46px;
+  max-height: 180px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 9px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.dsh-dsc-api-input:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-state-business-primary) 16%, transparent);
+}
+.dsh-dsc-api-send {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--dsw-alias-state-business-primary);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dsh-dsc-api-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dsh-dsc-api-stop {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dsh-dsc-api-stop:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-send:focus-visible,
+.dsh-dsc-api-stop:focus-visible,
+.dsh-dsc-api-icon:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+@media (max-width: 560px) {
+  .dsh-dsc-api-list { padding: 12px 10px 18px; }
+  .dsh-dsc-api-select { max-width: 130px; }
+}
 `;
 
     let panelRect = null;
@@ -4550,6 +4956,969 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       } finally {
         window.clearTimeout(timer);
       }
+    }
+
+    // --- API chat mode (V2.5) -------------------------------------------
+    // The Client half keeps the conversation, the streaming state and the
+    // rendering. The Host half owns the key and the upstream wire.
+
+    function apiNow() {
+      return Date.now();
+    }
+
+    function newApiId(prefix) {
+      return (
+        prefix +
+        '-' +
+        Date.now().toString(36) +
+        '-' +
+        Math.random().toString(36).slice(2, 8)
+      );
+    }
+
+    /** Document-relative URL of one API route, mount-proxy safe. */
+    function apiRouteUrl(path) {
+      try {
+        const base = typeof document !== 'undefined' && typeof document.baseURI === 'string' ? document.baseURI : '';
+        if (base === '') return '/' + path;
+        return new URL(path, base).href;
+      } catch (error) {
+        return '/' + path;
+      }
+    }
+
+    function normalizeApiBlock(block) {
+      if (block === null || typeof block !== 'object') return null;
+      if (block.type === 'text' && typeof block.text === 'string') {
+        return { type: 'text', text: block.text };
+      }
+      if (block.type === 'thinking' && typeof block.thinking === 'string') {
+        return {
+          type: 'thinking',
+          thinking: block.thinking,
+          ...(typeof block.signature === 'string' ? { signature: block.signature } : {}),
+        };
+      }
+      return null;
+    }
+
+    function normalizeApiMessage(message) {
+      if (message === null || typeof message !== 'object') return null;
+      const id = typeof message.id === 'string' && message.id !== '' ? message.id.slice(0, 80) : newApiId('m');
+      const createdAt = Number.isFinite(message.createdAt) ? message.createdAt : apiNow();
+      if (message.role === 'user') {
+        const text = typeof message.text === 'string' ? message.text.slice(0, API_TEXT_LIMIT) : '';
+        if (text === '') return null;
+        return { id, role: 'user', text, createdAt };
+      }
+      if (message.role !== 'assistant') return null;
+      const blocks = [];
+      for (const raw of Array.isArray(message.blocks) ? message.blocks.slice(0, 200) : []) {
+        const block = normalizeApiBlock(raw);
+        if (block !== null) blocks.push(block);
+      }
+      const statuses = ['streaming', 'done', 'stopped', 'error'];
+      const status = statuses.includes(message.status) ? message.status : 'done';
+      return {
+        id,
+        role: 'assistant',
+        blocks,
+        status: status === 'streaming' ? 'stopped' : status,
+        createdAt,
+        ...(typeof message.stopReason === 'string' ? { stopReason: message.stopReason.slice(0, 40) } : {}),
+        ...(typeof message.error === 'string' ? { error: message.error.slice(0, 80) } : {}),
+        ...(typeof message.errorMessage === 'string' ? { errorMessage: message.errorMessage.slice(0, 300) } : {}),
+        ...(message.usage !== null && typeof message.usage === 'object' ? { usage: message.usage } : {}),
+      };
+    }
+
+    function normalizeApiSession(session) {
+      if (session === null || typeof session !== 'object') return null;
+      if (typeof session.id !== 'string' || !/^[A-Za-z0-9-]{4,80}$/.test(session.id)) return null;
+      const id = session.id;
+      const messages = [];
+      let chars = 0;
+      const rawMessages = Array.isArray(session.messages) ? session.messages : [];
+      for (const raw of rawMessages) {
+        const message = normalizeApiMessage(raw);
+        if (message === null) continue;
+        const text = apiReplyText(message);
+        chars += text.length + (message.role === 'user' ? message.text.length : 0);
+        if (messages.length >= API_MESSAGE_LIMIT || chars > API_TEXT_LIMIT) break;
+        messages.push(message);
+      }
+      const createdAt = Number.isFinite(session.createdAt) ? session.createdAt : apiNow();
+      return {
+        id,
+        title: typeof session.title === 'string' ? session.title.trim().slice(0, 80) : '',
+        createdAt,
+        updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : createdAt,
+        model: API_MODELS.some((model) => model.id === session.model) ? session.model : DEFAULT_SETTINGS.apiModel,
+        messages,
+      };
+    }
+
+    function normalizeApiStore(value) {
+      const raw = value !== null && typeof value === 'object' ? value : {};
+      const sessions = [];
+      const rows = Array.isArray(raw.sessions) ? raw.sessions : [];
+      for (const row of rows) {
+        const session = normalizeApiSession(row);
+        if (session !== null) sessions.push(session);
+        if (sessions.length >= API_SESSION_LIMIT) break;
+      }
+      sessions.sort((left, right) => right.updatedAt - left.updatedAt);
+      const activeId = sessions.some((session) => session.id === raw.activeId)
+        ? raw.activeId
+        : sessions.length > 0
+          ? sessions[0].id
+          : null;
+      return { version: 1, activeId, sessions };
+    }
+
+    function loadApiStore() {
+      return normalizeApiStore(readJson(API_STORE_KEY, null));
+    }
+
+    function saveApiStore(store) {
+      return writeJson(API_STORE_KEY, normalizeApiStore(store));
+    }
+
+    function createApiSession(model) {
+      const now = apiNow();
+      return {
+        id: newApiId('chat'),
+        title: '',
+        createdAt: now,
+        updatedAt: now,
+        model: API_MODELS.some((entry) => entry.id === model) ? model : DEFAULT_SETTINGS.apiModel,
+        messages: [],
+      };
+    }
+
+    /** The Chinese/English date line the API expects before a question. */
+    function apiReminder(locale, now) {
+      const date = now instanceof Date ? now : new Date(now === undefined ? apiNow() : now);
+      const pad = (value) => String(value).padStart(2, '0');
+      const stamp = date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+      const zhWeek = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+      const enWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const chinese = locale === 'zh';
+      // The API expects five fields: date, weekday, location (may be empty), platform, language.
+      return [stamp, (chinese ? zhWeek : enWeek)[date.getDay()], '', 'Web', chinese ? '中文' : 'English'].join(',');
+    }
+
+    /** Visible text of one assistant message. */
+    function apiReplyText(message) {
+      if (message === null || typeof message !== 'object') return '';
+      const blocks = Array.isArray(message.blocks) ? message.blocks : [];
+      const parts = [];
+      for (const block of blocks) {
+        if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
+      }
+      return parts.join('');
+    }
+
+    /** Merge one streaming event into the reply. */
+    function applyApiEvent(reply, event) {
+      if (reply === null || typeof reply !== 'object' || event === null || typeof event !== 'object') return reply;
+      const next = { ...reply, blocks: Array.isArray(reply.blocks) ? reply.blocks.slice() : [] };
+      switch (event.type) {
+        case 'message_start': {
+          if (event.message !== null && typeof event.message === 'object' && event.message.usage !== undefined) {
+            next.usage = event.message.usage;
+          }
+          break;
+        }
+        case 'content_block_start': {
+          const block = normalizeApiBlock(event.content_block);
+          if (block !== null) {
+            block.index = Number.isFinite(event.index) ? event.index : next.blocks.length;
+            next.blocks.push(block);
+          }
+          break;
+        }
+        case 'content_block_delta': {
+          const block = next.blocks.find((entry) => entry.index === event.index);
+          if (block === undefined || event.delta === null || typeof event.delta !== 'object') break;
+          const position = next.blocks.indexOf(block);
+          if (block.type === 'text' && event.delta.type === 'text_delta' && typeof event.delta.text === 'string') {
+            next.blocks[position] = { ...block, text: block.text + event.delta.text };
+          } else if (
+            block.type === 'thinking' &&
+            event.delta.type === 'thinking_delta' &&
+            typeof event.delta.thinking === 'string'
+          ) {
+            next.blocks[position] = { ...block, thinking: block.thinking + event.delta.thinking };
+          } else if (
+            block.type === 'thinking' &&
+            event.delta.type === 'signature_delta' &&
+            typeof event.delta.signature === 'string'
+          ) {
+            next.blocks[position] = {
+              ...block,
+              signature: (typeof block.signature === 'string' ? block.signature : '') + event.delta.signature,
+            };
+          }
+          break;
+        }
+        case 'message_delta': {
+          const delta = event.delta !== null && typeof event.delta === 'object' ? event.delta : {};
+          if (typeof delta.stop_reason === 'string') next.stopReason = delta.stop_reason;
+          if (typeof delta.title === 'string' && delta.title.trim() !== '') next.title = delta.title.trim().slice(0, 80);
+          if (event.usage !== undefined) next.usage = event.usage;
+          break;
+        }
+        case 'message_stop': {
+          next.done = true;
+          break;
+        }
+        default:
+          break;
+      }
+      return next;
+    }
+
+    /** Build the Messages array sent to the Host route. */
+    function buildApiMessages(session, question, options) {
+      const config = options !== null && typeof options === 'object' ? options : {};
+      const turns = Number.isFinite(config.turns) ? Math.max(1, Math.min(API_HISTORY_MAX, Math.round(config.turns))) : API_HISTORY_TURNS;
+      const messages = [];
+      const pairs = [];
+      let pendingUser = null;
+      for (const message of Array.isArray(session && session.messages) ? session.messages : []) {
+        if (message.role === 'user') {
+          pendingUser = message;
+          continue;
+        }
+        if (message.role === 'assistant' && pendingUser !== null) {
+          const text = apiReplyText(message);
+          if ((message.status === 'done' || message.status === 'stopped') && text.trim() !== '') {
+            pairs.push([pendingUser, message]);
+          }
+          pendingUser = null;
+        }
+      }
+      messages.push({ role: 'latest_reminder', content: apiReminder(config.locale, config.now) });
+      for (const [user, reply] of pairs.slice(Math.max(0, pairs.length - turns))) {
+        messages.push({ role: 'user', content: user.text });
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: apiReplyText(reply) }] });
+      }
+      messages.push({ role: 'user', content: question });
+      return messages;
+    }
+
+    /** Split reply text into plain and fenced-code segments (P0 renderer). */
+    function apiTextSegments(text) {
+      const source = typeof text === 'string' ? text : '';
+      const segments = [];
+      const pattern = /```([^\n`]*)\n([\s\S]*?)```/g;
+      let last = 0;
+      let match;
+      while ((match = pattern.exec(source)) !== null) {
+        if (match.index > last) segments.push({ kind: 'text', text: source.slice(last, match.index) });
+        segments.push({ kind: 'code', lang: match[1].trim(), text: match[2] });
+        last = pattern.lastIndex;
+      }
+      if (last < source.length) segments.push({ kind: 'text', text: source.slice(last) });
+      return segments.filter((segment) => segment.text !== '');
+    }
+
+    const API_RETRYABLE = new Set(['network', 'rate-limited', 'server-busy']);
+
+    function isRetryableApiError(code) {
+      return API_RETRYABLE.has(code);
+    }
+
+    function apiErrorFromResponse(status, body) {
+      const code = body !== null && typeof body === 'object' && typeof body.error === 'string' ? body.error : '';
+      const message = body !== null && typeof body === 'object' && typeof body.message === 'string' ? body.message : '';
+      if (code !== '') return { code, message };
+      if (status === 401) return { code: 'key-missing', message };
+      if (status === 402) return { code: 'quota', message };
+      if (status === 413) return { code: 'too-large', message };
+      if (status === 429) return { code: 'rate-limited', message };
+      if (status >= 500) return { code: 'server-busy', message };
+      return { code: 'upstream', message };
+    }
+
+    function apiErrorLabel(t, code, message) {
+      switch (code) {
+        case 'key-missing':
+          return t('api.error.keyMissing');
+        case 'key-invalid':
+        case 'unauthorized':
+          return t('api.error.unauthorized');
+        case 'quota':
+          return t('api.error.quota');
+        case 'rate-limited':
+          return t('api.error.rateLimited');
+        case 'server-busy':
+          return t('api.error.serverBusy');
+        case 'too-large':
+          return t('api.error.tooLarge');
+        case 'network':
+          return t('api.error.network');
+        case 'interrupted':
+          return t('api.error.interrupted');
+        case 'unsupported':
+        case 'host':
+          return t('api.error.host');
+        default:
+          return t('api.error.other', { message: message === '' ? code : message });
+      }
+    }
+
+    function apiDelay(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function fetchApiChat(payload, signal) {
+      if (typeof fetch !== 'function') throw Object.assign(new Error('no fetch'), { code: 'host' });
+      return fetch(apiRouteUrl(API_CHAT_ROUTE), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'same-origin',
+        signal,
+      });
+    }
+
+    async function fetchApiKeyState() {
+      if (typeof fetch !== 'function') return { supported: false, configured: false };
+      try {
+        const response = await fetch(apiRouteUrl(API_KEY_ROUTE), { credentials: 'same-origin' });
+        if (response.status === 404) return { supported: false, configured: false };
+        if (!response.ok) return { supported: true, configured: false };
+        const body = await response.json();
+        if (body === null || typeof body !== 'object') return { supported: true, configured: false };
+        return {
+          supported: body.supported !== false,
+          configured: body.configured === true,
+          source: typeof body.source === 'string' ? body.source : null,
+        };
+      } catch (error) {
+        return { supported: true, configured: false };
+      }
+    }
+
+    async function fetchApiModels() {
+      if (typeof fetch !== 'function') return [];
+      try {
+        const response = await fetch(apiRouteUrl(API_MODELS_ROUTE), { credentials: 'same-origin' });
+        const body = await response.json().catch(() => null);
+        if (!response.ok || body === null || typeof body !== 'object' || body.ok !== true) return [];
+        const rows = Array.isArray(body.models) ? body.models : [];
+        return rows
+          .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string')
+          .map((row) => ({ id: row.id, name: typeof row.name === 'string' && row.name !== '' ? row.name : row.id }));
+      } catch (error) {
+        return [];
+      }
+    }
+
+    /** Parse one SSE body into `{ event, data }` frames. */
+    async function* readApiSse(body) {
+      if (body === null || body === undefined || typeof body.getReader !== 'function') return;
+      const reader = body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let eventName = '';
+      let data = '';
+      const parse = (raw) => {
+        try {
+          return JSON.parse(raw);
+        } catch (error) {
+          return null;
+        }
+      };
+      const frames = [];
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newline;
+          while ((newline = buffer.indexOf('\n')) >= 0) {
+            let line = buffer.slice(0, newline);
+            buffer = buffer.slice(newline + 1);
+            if (line.endsWith('\r')) line = line.slice(0, -1);
+            if (line === '') {
+              if (data !== '') {
+                const payload = parse(data);
+                frames.push({
+                  event: eventName === '' ? 'message' : eventName,
+                  data: payload !== null ? payload : { type: 'error', error: { message: data.slice(0, 300) } },
+                });
+                data = '';
+              }
+              eventName = '';
+              continue;
+            }
+            if (line.startsWith(':')) continue;
+            const colon = line.indexOf(':');
+            const field = colon === -1 ? line : line.slice(0, colon);
+            let value = colon === -1 ? '' : line.slice(colon + 1);
+            if (value.startsWith(' ')) value = value.slice(1);
+            if (field === 'event') eventName = value;
+            else if (field === 'data') data = data === '' ? value : data + '\n' + value;
+          }
+          while (frames.length > 0) yield frames.shift();
+        }
+        if (data !== '') {
+          const payload = parse(data);
+          yield {
+            event: eventName === '' ? 'message' : eventName,
+            data: payload !== null ? payload : { type: 'error', error: { message: data.slice(0, 300) } },
+          };
+        }
+        while (frames.length > 0) yield frames.shift();
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch (error) {
+          /* The reader may already be released by an abort. */
+        }
+      }
+    }
+
+    /** One panel-local chat surface backed by the official API. */
+    function ApiChat({ t, settings, updateSetting }) {
+      const [store, setStore] = React.useState(() => loadApiStore());
+      const storeRef = React.useRef(store);
+      const [draft, setDraft] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const busyRef = React.useRef(false);
+      const [error, setError] = React.useState(null);
+      const [keyState, setKeyState] = React.useState(null);
+      const [models, setModels] = React.useState(() => API_MODELS.slice());
+      const listRef = React.useRef(null);
+      const inputRef = React.useRef(null);
+      const abortRef = React.useRef(null);
+      const frameRef = React.useRef(0);
+      const pendingRef = React.useRef(null);
+      const locale = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language) ? 'zh' : 'en';
+
+      const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
+
+      React.useEffect(() => {
+        let cancelled = false;
+        void (async () => {
+          const [key, rows] = await Promise.all([fetchApiKeyState(), fetchApiModels()]);
+          if (cancelled) return;
+          setKeyState(key);
+          if (rows.length > 0) {
+            const merged = rows.slice();
+            for (const model of API_MODELS) {
+              if (!merged.some((row) => row.id === model.id)) merged.push(model);
+            }
+            setModels(merged);
+          }
+        })();
+        return () => {
+          cancelled = true;
+          if (abortRef.current !== null) {
+            try {
+              abortRef.current.abort();
+            } catch (cause) {
+              /* Already aborted. */
+            }
+          }
+          if (frameRef.current !== 0 && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(frameRef.current);
+            frameRef.current = 0;
+          }
+        };
+      }, []);
+
+      React.useEffect(() => {
+        const list = listRef.current;
+        if (list !== null) list.scrollTop = list.scrollHeight;
+      }, [store, busy]);
+
+      const persist = React.useCallback((next) => {
+        storeRef.current = next;
+        setStore(next);
+        saveApiStore(next);
+      }, []);
+
+      const patchReply = React.useCallback((sessionId, replyId, updater) => {
+        const current = storeRef.current;
+        const sessions = current.sessions.map((session) =>
+          session.id === sessionId
+            ? {
+                ...session,
+                updatedAt: apiNow(),
+                messages: session.messages.map((message) => (message.id === replyId ? updater(message) : message)),
+              }
+            : session,
+        );
+        const next = { ...current, sessions };
+        storeRef.current = next;
+        pendingRef.current = next;
+        if (typeof requestAnimationFrame !== 'function') {
+          setStore(next);
+          return;
+        }
+        if (frameRef.current === 0) {
+          frameRef.current = requestAnimationFrame(() => {
+            frameRef.current = 0;
+            if (pendingRef.current !== null) {
+              setStore(pendingRef.current);
+              pendingRef.current = null;
+            }
+          });
+        }
+      }, []);
+
+      const send = async (text, retry) => {
+        const content = typeof text === 'string' ? text.trim() : '';
+        if (busyRef.current) return;
+        if (content === '' && retry !== true) return;
+        const now = apiNow();
+        let session = activeSession;
+        let next = storeRef.current;
+        if (retry === true && session === null) return;
+        if (session === null) {
+          session = createApiSession(settings.apiModel);
+          next = { ...next, activeId: session.id, sessions: [session, ...next.sessions].slice(0, API_SESSION_LIMIT) };
+        }
+        let history = session.messages.slice();
+        if (retry === true) {
+          let index = history.length - 1;
+          while (index >= 0 && history[index].role === 'assistant') index -= 1;
+          if (index < 0 || history[index].role !== 'user') return;
+          history = history.slice(0, index + 1);
+        } else {
+          history = [...history, { id: newApiId('u'), role: 'user', text: content, createdAt: now }];
+        }
+        const question = history[history.length - 1].text;
+        const reply = { id: newApiId('a'), role: 'assistant', blocks: [], status: 'streaming', createdAt: now };
+        const sessionId = session.id;
+        const replyId = reply.id;
+        const updatedSession = {
+          ...session,
+          model: settings.apiModel,
+          updatedAt: now,
+          messages: [...history, reply],
+        };
+        next = { ...next, sessions: next.sessions.map((row) => (row.id === sessionId ? updatedSession : row)) };
+        persist(next);
+        busyRef.current = true;
+        setBusy(true);
+        setError(null);
+        setDraft('');
+        const controller = new AbortController();
+        abortRef.current = controller;
+        let pendingTitle = '';
+        let settled = false;
+
+        const finish = (status, code, message) => {
+          if (settled) return;
+          settled = true;
+          const stamp = apiNow();
+          let captured = null;
+          const current = storeRef.current;
+          const sessions = current.sessions.map((row) =>
+            row.id === sessionId
+              ? {
+                  ...row,
+                  updatedAt: stamp,
+                  title: row.title === '' ? pendingTitle : row.title,
+                  messages: row.messages.map((entry) => {
+                    if (entry.id !== replyId) return entry;
+                    captured = {
+                      ...entry,
+                      status,
+                      ...(typeof code === 'string' && code !== ''
+                        ? { error: code, errorMessage: typeof message === 'string' ? message.slice(0, 300) : '' }
+                        : {}),
+                    };
+                    return captured;
+                  }),
+                }
+              : row,
+          );
+          const finalStore = { ...current, sessions };
+          storeRef.current = finalStore;
+          pendingRef.current = null;
+          if (frameRef.current !== 0 && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(frameRef.current);
+            frameRef.current = 0;
+          }
+          setStore(finalStore);
+          saveApiStore(finalStore);
+          busyRef.current = false;
+          setBusy(false);
+          abortRef.current = null;
+          if (captured !== null && captured.status === 'done') {
+            try {
+              notePetActivity('done');
+            } catch (cause) {
+              /* The pet is best effort. */
+            }
+          }
+          setError(typeof code === 'string' && code !== '' ? { code, message: typeof message === 'string' ? message : '' } : null);
+          if (inputRef.current !== null && typeof inputRef.current.focus === 'function') {
+            try {
+              inputRef.current.focus();
+            } catch (cause) {
+              /* Focus is best effort. */
+            }
+          }
+        };
+
+        const payload = {
+          model: settings.apiModel,
+          thinking: settings.apiThinking === true,
+          search: settings.apiSearch === true,
+          title: settings.apiAutoTitle === true && updatedSession.title === '',
+          messages: buildApiMessages({ messages: history }, question, {
+            turns: settings.apiHistoryTurns,
+            locale,
+          }),
+        };
+
+        let response = null;
+        let attempt = 0;
+        while (attempt < 2) {
+          attempt += 1;
+          try {
+            response = await fetchApiChat(payload, controller.signal);
+          } catch (cause) {
+            if (controller.signal.aborted) {
+              finish('stopped', null, '');
+              return;
+            }
+            if (attempt < 2) {
+              await apiDelay(API_RETRY_DELAY_MS);
+              if (controller.signal.aborted) {
+                finish('stopped', null, '');
+                return;
+              }
+              continue;
+            }
+            finish('error', 'network', '');
+            return;
+          }
+          if (response.ok) break;
+          if (response.status === 404) {
+            finish('error', 'host', '');
+            return;
+          }
+          const body = await response.json().catch(() => null);
+          const mapped = apiErrorFromResponse(response.status, body);
+          if (attempt < 2 && isRetryableApiError(mapped.code)) {
+            await apiDelay(API_RETRY_DELAY_MS);
+            if (controller.signal.aborted) {
+              finish('stopped', null, '');
+              return;
+            }
+            response = null;
+            continue;
+          }
+          finish('error', mapped.code, mapped.message);
+          return;
+        }
+        if (response === null) {
+          finish('error', 'network', '');
+          return;
+        }
+        const contentType = response.headers.get('content-type') || '';
+        if (response.body === null || !contentType.includes('text/event-stream')) {
+          finish('error', 'host', '');
+          return;
+        }
+        try {
+          for await (const frame of readApiSse(response.body)) {
+            if (frame.event === 'error') {
+              const message =
+                frame.data !== null && typeof frame.data === 'object' && frame.data.error !== null && typeof frame.data.error === 'object' && typeof frame.data.error.message === 'string'
+                  ? frame.data.error.message
+                  : '';
+              finish('error', 'upstream', message);
+              return;
+            }
+            const event = frame.data;
+            if (event === null || typeof event !== 'object') continue;
+            if (event.type === 'ping') continue;
+            if (event.type === 'message_delta' && event.delta !== null && typeof event.delta === 'object') {
+              if (typeof event.delta.title === 'string' && event.delta.title.trim() !== '') {
+                pendingTitle = event.delta.title.trim().slice(0, 80);
+              }
+            }
+            let done = false;
+            patchReply(sessionId, replyId, (current) => {
+              const updated = applyApiEvent(current, event);
+              if (updated.done === true) done = true;
+              return updated;
+            });
+            if (done) {
+              finish('done', null, '');
+              return;
+            }
+          }
+          finish('error', 'interrupted', '');
+        } catch (cause) {
+          if (controller.signal.aborted) {
+            finish('stopped', null, '');
+            return;
+          }
+          finish('error', 'network', '');
+        }
+      };
+
+      const stop = () => {
+        if (abortRef.current !== null) {
+          try {
+            abortRef.current.abort();
+          } catch (cause) {
+            /* Already aborted. */
+          }
+        }
+      };
+
+      const newChat = () => {
+        if (busyRef.current) return;
+        const current = storeRef.current;
+        if (current.activeId !== null) {
+          const existing = current.sessions.find((session) => session.id === current.activeId);
+          if (existing !== undefined && existing.messages.length === 0) return;
+        }
+        const session = createApiSession(settings.apiModel);
+        const next = {
+          version: 1,
+          activeId: session.id,
+          sessions: [session, ...current.sessions].slice(0, API_SESSION_LIMIT),
+        };
+        persist(next);
+        setError(null);
+      };
+
+      const removeActive = () => {
+        const current = storeRef.current;
+        const target = current.activeId;
+        if (target === null || busyRef.current) return;
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(t('api.confirmDelete'))) {
+          return;
+        }
+        const sessions = current.sessions.filter((session) => session.id !== target);
+        const next = { version: 1, activeId: sessions.length > 0 ? sessions[0].id : null, sessions };
+        persist(next);
+        setError(null);
+      };
+
+      const selectSession = (id) => {
+        if (busyRef.current) return;
+        const current = storeRef.current;
+        if (!current.sessions.some((session) => session.id === id)) return;
+        persist({ ...current, activeId: id });
+        setError(null);
+      };
+
+      const refreshKey = async () => {
+        setKeyState(await fetchApiKeyState());
+      };
+
+      const onComposerKeyDown = (event) => {
+        const composing =
+          event.nativeEvent !== undefined &&
+          event.nativeEvent !== null &&
+          event.nativeEvent.isComposing === true;
+        if (event.key !== 'Enter' || event.shiftKey || composing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (draft.trim() !== '' && !busyRef.current) void send(draft, false);
+      };
+
+      const messages = activeSession === null ? [] : activeSession.messages;
+      const keyBanner =
+        keyState !== null && keyState.supported === false
+          ? t('settings.apiKeyUnsupported')
+          : keyState !== null && keyState.configured === false
+            ? t('api.error.keyMissing')
+            : null;
+      const errorBanner = error !== null ? apiErrorLabel(t, error.code, error.message) : null;
+
+      return h(
+        'div',
+        { className: 'dsh-dsc-api' },
+        h(
+          'div',
+          { className: 'dsh-dsc-api-bar' },
+          h(
+            'div',
+            { className: 'dsh-dsc-api-sessions' },
+            h(
+              'select',
+              {
+                className: 'dsh-dsc-api-select',
+                value: store.activeId === null ? '' : store.activeId,
+                'aria-label': t('api.session'),
+                onChange: (event) => selectSession(event.target.value),
+              },
+              store.sessions.length === 0
+                ? h('option', { value: '' }, t('api.untitled'))
+                : store.sessions.map((session) =>
+                    h('option', { key: session.id, value: session.id }, session.title === '' ? t('api.untitled') : session.title),
+                  ),
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'dsh-dsc-api-icon', title: t('api.newChat'), 'aria-label': t('api.newChat'), onClick: newChat },
+              '+',
+            ),
+            activeSession !== null
+              ? h(
+                  'button',
+                  { type: 'button', className: 'dsh-dsc-api-icon', title: t('api.delete'), 'aria-label': t('api.delete'), onClick: removeActive },
+                  '\u00d7',
+                )
+              : null,
+          ),
+          h(
+            'select',
+            {
+              className: 'dsh-dsc-api-select',
+              value: settings.apiModel,
+              title: t('settings.apiModel'),
+              'aria-label': t('settings.apiModel'),
+              onChange: (event) => updateSetting('apiModel', event.target.value),
+            },
+            models.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-dsc-api-toggle',
+              'aria-pressed': settings.apiThinking === true,
+              title: t('settings.apiThinkingHint'),
+              onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
+            },
+            t('api.thinking'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-dsc-api-toggle',
+              'aria-pressed': settings.apiSearch === true,
+              title: t('settings.apiSearchHint'),
+              onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
+            },
+            t('api.search'),
+          ),
+        ),
+        keyBanner !== null
+          ? h(
+              'div',
+              { className: 'dsh-dsc-api-banner' },
+              h('span', null, keyBanner),
+              h('button', { type: 'button', onClick: () => void refreshKey() }, t('settings.apiKeyRefresh')),
+            )
+          : null,
+        errorBanner !== null
+          ? h(
+              'div',
+              { className: 'dsh-dsc-api-banner dsh-dsc-api-banner-error', role: 'alert' },
+              h('span', null, errorBanner),
+              h(
+                'button',
+                { type: 'button', onClick: () => void send('', true) },
+                t('api.retry'),
+              ),
+            )
+          : null,
+        h(
+          'div',
+          { className: 'dsh-dsc-api-list', ref: listRef },
+          messages.length === 0
+            ? h(
+                'div',
+                { className: 'dsh-dsc-api-empty' },
+                h('div', null, t('api.empty')),
+                h('div', { className: 'dsh-dsc-api-meta' }, t('api.costNotice')),
+              )
+            : messages.map((message) => {
+                if (message.role === 'user') {
+                  return h(
+                    'div',
+                    { key: message.id, className: 'dsh-dsc-api-row dsh-dsc-api-row-user' },
+                    h('div', { className: 'dsh-dsc-api-user' }, message.text),
+                  );
+                }
+                const thinkingBlocks = message.blocks.filter((block) => block.type === 'thinking');
+                const textBlocks = message.blocks.filter((block) => block.type === 'text');
+                return h(
+                  'div',
+                  { key: message.id, className: 'dsh-dsc-api-row' },
+                  h(
+                    'div',
+                    { className: 'dsh-dsc-api-assistant' },
+                    settings.apiShowReasoning === true
+                      ? thinkingBlocks.map((block, index) =>
+                          h(
+                            'details',
+                            { key: 'think-' + index, className: 'dsh-dsc-api-thinking' },
+                            h('summary', null, message.status === 'streaming' ? t('api.thinkingRunning') : t('api.thinking')),
+                            h('div', { className: 'dsh-dsc-api-thinking-body' }, block.thinking),
+                          ),
+                        )
+                      : null,
+                    textBlocks.length === 0 && message.status === 'streaming'
+                      ? h('div', { className: 'dsh-dsc-api-meta' }, t('api.thinkingRunning'))
+                      : null,
+                    textBlocks.map((block, blockIndex) =>
+                      h(
+                        'div',
+                        { key: 'text-' + blockIndex },
+                        apiTextSegments(block.text).map((segment, index) =>
+                          segment.kind === 'code'
+                            ? h('pre', { key: index, className: 'dsh-dsc-api-code' }, h('code', null, segment.text))
+                            : h('div', { key: index, className: 'dsh-dsc-api-text' }, segment.text),
+                        ),
+                      ),
+                    ),
+                    message.status === 'error' && typeof message.error === 'string'
+                      ? h(
+                          'div',
+                          { className: 'dsh-dsc-api-meta' },
+                          apiErrorLabel(t, message.error, typeof message.errorMessage === 'string' ? message.errorMessage : ''),
+                        )
+                      : null,
+                  ),
+                );
+              }),
+        ),
+        h(
+          'div',
+          { className: 'dsh-dsc-api-composer' },
+          h('textarea', {
+            ref: inputRef,
+            className: 'dsh-dsc-api-input',
+            value: draft,
+            rows: 2,
+            spellCheck: false,
+            placeholder: t('api.placeholder'),
+            'aria-label': t('api.placeholder'),
+            onChange: (event) => setDraft(event.target.value),
+            onKeyDown: onComposerKeyDown,
+          }),
+          busy
+            ? h('button', { type: 'button', className: 'dsh-dsc-api-stop', onClick: stop }, t('api.stop'))
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-send',
+                  disabled: draft.trim() === '',
+                  onClick: () => void send(draft, false),
+                },
+                t('api.send'),
+              ),
+        ),
+      );
     }
 
     function ChatGlyph({ size = 18 }) {
@@ -7197,6 +8566,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [authState, setAuthState] = React.useState('unknown');
       const [onboarding, setOnboarding] = React.useState(() => shouldShowOnboarding());
       const [settings, setSettings] = React.useState(() => loadSettings());
+      const apiMode = settings.chatSource === 'api';
       const [settingsOpen, setSettingsOpen] = React.useState(false);
       const [historyOpen, setHistoryOpen] = React.useState(false);
       const [history, setHistory] = React.useState(() => loadHistory());
@@ -7235,6 +8605,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       // Added in V2.3: authored task templates live beside the panel state but
       // in their own storage key, so a settings reset never deletes them.
       const [customTemplates, setCustomTemplates] = React.useState(() => loadCustomTemplates());
+      // Added in V2.5 after the existing slots for the same reason.
+      const [apiKeyState, setApiKeyState] = React.useState(null);
       const dockDragRef = React.useRef(null);
       const hostRef = React.useRef(null);
       const panelRootRef = React.useRef(null);
@@ -7467,6 +8839,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         saveSettings(next);
         track('dsc_settings', {});
       }, []);
+
+      const refreshApiKey = React.useCallback(() => {
+        void fetchApiKeyState().then((state) => setApiKeyState(state));
+      }, []);
+
+      React.useEffect(() => {
+        if (settingsOpen !== true || settings.chatSource !== 'api') return undefined;
+        let cancelled = false;
+        void fetchApiKeyState().then((state) => {
+          if (!cancelled) setApiKeyState(state);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [settingsOpen, settings.chatSource]);
 
       const updateTemplates = (rows) => {
         const next = saveCustomTemplates(rows);
@@ -10638,6 +12025,93 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 h('div', { className: 'dsh-dsc-preview-head-copy' }, h('h2', { className: 'dsh-dsc-heading' }, t('settings.title'))),
                 h(IconButton, { label: t('settings.close'), onClick: () => setSettingsOpen(false) }, h(CloseGlyph, { size: 14 })),
               ),
+              h('h3', { className: 'dsh-dsc-subheading' }, t('settings.api')),
+              h('p', { className: 'dsh-dsc-text' }, t('settings.apiHint')),
+              settingsRow(
+                'settings.chatSource',
+                'settings.chatSourceHint',
+                h(
+                  'select',
+                  {
+                    className: 'dsh-dsc-select',
+                    value: settings.chatSource,
+                    onChange: (event) => updateSetting('chatSource', event.target.value === 'api' ? 'api' : 'web'),
+                  },
+                  h('option', { value: 'web' }, t('settings.chatSourceWeb')),
+                  h('option', { value: 'api' }, t('settings.chatSourceApi')),
+                ),
+              ),
+              settings.chatSource === 'api'
+                ? h(
+                    React.Fragment,
+                    null,
+                    settingsRow(
+                      'settings.apiModel',
+                      null,
+                      h(
+                        'select',
+                        {
+                          className: 'dsh-dsc-select',
+                          value: settings.apiModel,
+                          onChange: (event) => updateSetting('apiModel', event.target.value),
+                        },
+                        API_MODELS.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+                      ),
+                    ),
+                    settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
+                    settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
+                    settingsCheck('apiShowReasoning', 'settings.apiShowReasoning', null),
+                    settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null),
+                    settingsRow(
+                      'settings.apiHistoryTurns',
+                      'settings.apiHistoryTurnsHint',
+                      h('input', {
+                        className: 'dsh-dsc-number',
+                        type: 'number',
+                        min: 1,
+                        max: API_HISTORY_MAX,
+                        step: 1,
+                        value: settings.apiHistoryTurns,
+                        onChange: (event) => {
+                          const value = Number(event.target.value);
+                          if (Number.isInteger(value) && value >= 1 && value <= API_HISTORY_MAX) {
+                            updateSetting('apiHistoryTurns', value);
+                          }
+                        },
+                      }),
+                    ),
+                    h(
+                      'div',
+                      { className: 'dsh-dsc-form-row' },
+                      h(
+                        'div',
+                        { className: 'dsh-dsc-form-copy' },
+                        h('span', null, t('settings.apiKey')),
+                        h(
+                          'small',
+                          null,
+                          apiKeyState === null
+                            ? t('settings.apiKeyRefresh')
+                            : apiKeyState.supported === false
+                              ? t('settings.apiKeyUnsupported')
+                              : apiKeyState.configured === true
+                                ? t('settings.apiKeyConfigured')
+                                : t('settings.apiKeyMissing'),
+                        ),
+                      ),
+                      h(
+                        'div',
+                        { className: 'dsh-dsc-form-control' },
+                        h(
+                          'button',
+                          { type: 'button', className: 'dsh-dsc-button', onClick: refreshApiKey },
+                          t('settings.apiKeyRefresh'),
+                        ),
+                      ),
+                    ),
+                    h('p', { className: 'dsh-dsc-text' }, t('settings.apiCost')),
+                  )
+                : null,
               settingsRow(
                 'settings.defaultMode',
                 null,
@@ -11376,11 +12850,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                   h(quick ? CloseGlyph : BackGlyph, { size: 16 }),
                 ),
             h('span', { className: 'dsh-dsc-brand' }, h(ChatGlyph, { size: 18 })),
-            h('span', { className: 'dsh-dsc-title' }, ui.title !== '' ? ui.title : t('web.title')),
-            authNode,
-            progressNode,
+            h('span', { className: 'dsh-dsc-title' }, apiMode ? t('settings.api') : ui.title !== '' ? ui.title : t('web.title')),
+            apiMode ? null : authNode,
+            apiMode ? null : progressNode,
             h('span', { className: 'dsh-dsc-spacer' }),
-            h(
+            apiMode
+              ? null
+              : h(
               'div',
               { className: 'dsh-dsc-handoff', ref: handoffRef },
               h(
@@ -11558,10 +13034,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             ),
             h(IconButton, { label: quick ? t('quick.expand') : embedded || docked ? t('dock.off') : t('dock.on'), onClick: toggleDock, active: docked && !embedded && !quick }, h(SplitGlyph, { size: 15 })),
             h(IconButton, { label: t('menu.settings'), onClick: () => setSettingsOpen(true) }, h(SettingsGlyph, { size: 15 })),
-            h(IconButton, { label: t('reload'), onClick: reload }, h(ReloadGlyph, { size: 15 })),
-            h(IconButton, { label: t('openExternal'), onClick: openExternal }, h(ExternalGlyph, { size: 15 })),
+            apiMode
+              ? null
+              : h(IconButton, { label: t('reload'), onClick: reload }, h(ReloadGlyph, { size: 15 })),
+            apiMode
+              ? null
+              : h(IconButton, { label: t('openExternal'), onClick: openExternal }, h(ExternalGlyph, { size: 15 })),
           ),
-          quick
+          quick && !apiMode
             ? h(
                 'div',
                 { className: 'dsh-dsc-quick-ask' },
@@ -11636,15 +13116,20 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 onKeyDown: keyDockResize,
               })
             : null,
-          reviewBanner,
-          healthBanner,
-          draftBanner,
-          authBanner,
+          apiMode ? null : reviewBanner,
+          apiMode ? null : healthBanner,
+          apiMode ? null : draftBanner,
+          apiMode ? null : authBanner,
           h(
             'div',
             { className: 'dsh-dsc-body' },
-            h('div', { ref: hostRef, className: 'dsh-dsc-host' }),
-            overlay,
+            h('div', {
+              ref: hostRef,
+              className: 'dsh-dsc-host',
+              style: apiMode ? { display: 'none' } : undefined,
+            }),
+            apiMode ? h(ApiChat, { t, settings, updateSetting }) : null,
+            apiMode ? null : overlay,
           ),
           toast !== null
             ? h(
@@ -11669,11 +13154,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             : null,
           reloadNode,
           previewNode,
-          onboardingNode,
+          apiMode ? null : onboardingNode,
           settingsNode,
           historyNode,
           reverseNode,
-          settings.pet === true && settings.petScope === 'panel' && visible && !quick
+          settings.pet === true && settings.petScope === 'panel' && visible && !quick && !apiMode
             ? h(WhalePet, {
                 t,
                 settings,
@@ -12655,6 +14140,23 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         ChatPanel,
         ChatPanelTab,
         createHandoffDelivery,
+        ApiChat,
+        API_MODELS,
+        apiRouteUrl,
+        apiReminder,
+        apiReplyText,
+        apiTextSegments,
+        applyApiEvent,
+        buildApiMessages,
+        normalizeApiStore,
+        normalizeApiSession,
+        loadApiStore,
+        saveApiStore,
+        createApiSession,
+        apiErrorFromResponse,
+        apiErrorLabel,
+        isRetryableApiError,
+        readApiSse,
       },
     };
   },

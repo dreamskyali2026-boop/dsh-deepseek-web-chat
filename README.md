@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V2.4.1　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V2.5.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -23,6 +23,22 @@
 按 `Ctrl/⌘+Shift+Space`（或输入 `/deepseek-ask`）打开一个悬浮在 Harness 对话上的紧凑 DeepSeek 窗口，不切换主面板，适合临时追问；按 `Esc` 关闭，点顶栏展开按钮可回到完整面板。小窗复用同一个 DeepSeek 登录会话。按住标题栏空白处可拖动小窗到任意位置（拖动后位置会记住，下次打开仍在原处），标题栏聚焦时也可用方向键微调；窗口不会被拖出屏幕外。把小窗拖到**屏幕右缘**会出现分屏提示，松手即自动停靠为原生右侧栏 Tab，与 Harness 对话左右分屏；拖拽中按 `Esc` 取消并回到原位。
 
 小窗打开后光标会落在顶部提问条里：输入一句问题按 `Enter`（或点「填入」），这句话会被填进下面的 DeepSeek 输入框并聚焦，仍然由你在页面里确认发送。提问条只负责填入，不会自动发送；DeepSeek 输入框里已有草稿时不会覆盖。拖动窗口右下角可以调整宽高（双击恢复默认大小，聚焦后也可用方向键微调），尺寸与位置一起记住，并按视口夹紧。
+
+### API 聊天模式（V2.5）
+
+网页版额度用尽时，可以把面板切到 DeepSeek 官方 API 聊天，不消耗网页额度：
+
+1. 先确保 **设置 → 模型 → DeepSeek** 卡片里已保存 API Key（与 Harness 共用 `DEEPSEEK_API_KEY`，插件不另存一份）。
+2. 打开 DeepSeek 面板 → 顶栏齿轮 → **聊天来源** 选 **API（DeepSeek 官方）**。
+3. 面板会换成 API 会话界面：可切换 `deepseek-flash` / `deepseek-v4-pro`，开关「深度思考」和「搜索」，支持流式输出、停止、失败重试和自动标题；对话保存在本机。
+
+要点：
+
+- 请求由 Host 半代理，Key 只在主进程解析，浏览器拿不到明文；请求固定一句 system、`safety_check: high`，不携带任何 agent 提示词或工具，因此首字速度与网页版同一量级（实测 0.4–0.7 秒）。
+- 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
+- 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
+- API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」配置。
+- V2.5 先做纯文本 + 代码块渲染，附件、搜索来源列表、API 会话的接力/复核留在后续版本。
 
 ### 鲸鱼桌宠（V2.4 / V2.4.1）
 
@@ -194,11 +210,11 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 
 - `package.json`：bundle 与客户端模块清单
 - `cordis.patch.yml`：向 profile 插入插件行
-- `index.js`：Host 半：认证路由 `POST /api/deepseek-web-chat.message`，用 `sessionQuery` 读取指定 assistant 消息的可见文本块（复核功能的数据来源）
-- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、版本与更新检查、通知、诊断
+- `index.js`：Host 半：`POST /api/deepseek-web-chat.message`（读取指定 assistant 消息的可见文本块）、`POST /api/deepseek-web-chat.chat`（API 聊天 SSE 代理）、`GET /api/deepseek-web-chat.models` / `.key`（模型目录与 Key 状态）
+- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话）、版本与更新检查、通知、诊断
 - `tests/pure.test.mjs`：纯函数与渲染单测（接力范围、格式化、摘要、模板、hash、设置、历史、体检与打码、来源清洗、诊断、guest 探针、token 估算、复核提示词与队列、SemVer 与更新检查、Quick Ask 几何与提问条、新对话填入重试、桌宠等级/连续天数/成就、防投屏日志）
 - `LICENSE`：MIT 许可证
-- `tests/host.test.mjs`：Host 半单测（路由注册、消息提取、截断、错误码、观察租约释放）
+- `tests/host.test.mjs`：Host 半单测（路由注册、消息提取、截断、错误码、观察租约释放、API 信封校验、上游组装、错误映射、模型目录与 Key 状态）
 - `locale/*.json`：插件管理器中显示的名称与说明
 - `icon.svg`：插件图标，使用 DeepSeek 官方网页 favicon 中的鲸鱼标记（<https://fe-static.deepseek.com/chat/favicon.svg>），仅用于标识 DeepSeek 网页聊天入口
 - `待开发需求.md`：V2 待开发需求与优先级

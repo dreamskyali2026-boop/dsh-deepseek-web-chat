@@ -3,7 +3,20 @@ import assert from 'node:assert/strict';
 
 import { apply, assistantText, findAssistantMessage, __test } from '../index.js';
 
-const { ROUTE_PATH, MAX_TEXT_CHARS, handleMessageRequest } = __test;
+const {
+  ROUTE_PATH,
+  MAX_TEXT_CHARS,
+  handleMessageRequest,
+  CHAT_ROUTE_PATH,
+  MODELS_ROUTE_PATH,
+  KEY_ROUTE_PATH,
+  API_SYSTEM_PROMPT,
+  normalizeChatPayload,
+  buildUpstreamBody,
+  handleChatRequest,
+  handleModelsRequest,
+  handleKeyRequest,
+} = __test;
 
 function createHost(sessionQuery) {
   const routes = [];
@@ -58,14 +71,25 @@ function queryFor(events, extras = {}) {
   };
 }
 
-test('host apply registers the authenticated message route once', () => {
+test('host apply registers the authenticated routes once', () => {
   const { routes, effects } = createHost(undefined);
-  assert.equal(routes.length, 1);
-  assert.equal(routes[0].path, '/api/deepseek-web-chat.message');
+  assert.equal(routes.length, 4);
+  assert.deepEqual(
+    routes.map((route) => route.path),
+    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH],
+  );
   assert.deepEqual(routes[0].methods, ['POST']);
   assert.equal(routes[0].requestBody, 'buffered');
-  assert.equal(typeof routes[0].fetch, 'function');
-  assert.deepEqual(effects, ['deepseek-web-chat: assistant message route']);
+  assert.equal(routes[1].requestBody, 'streaming');
+  assert.deepEqual(routes[2].methods, ['GET']);
+  assert.deepEqual(routes[3].methods, ['GET']);
+  for (const route of routes) assert.equal(typeof route.fetch, 'function');
+  assert.deepEqual(effects, [
+    'deepseek-web-chat: assistant message route',
+    'deepseek-web-chat: api chat route',
+    'deepseek-web-chat: api models route',
+    'deepseek-web-chat: api key route',
+  ]);
 });
 
 test('host route returns only visible text blocks of the addressed message', async () => {
@@ -211,4 +235,209 @@ test('handleMessageRequest reads the request body defensively', async () => {
     new Request('http://127.0.0.1:3080' + ROUTE_PATH, { method: 'POST', body: '' }),
   );
   assert.equal(response.status, 400);
+});
+
+/* ------------------------- API chat mode (V2.5) ------------------------- */
+
+function chatCtx(credentials) {
+  return {
+    get(name) {
+      return name === 'credentials' ? credentials : undefined;
+    },
+  };
+}
+
+function chatPost(payload) {
+  return new Request('http://127.0.0.1:3080' + CHAT_ROUTE_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+  });
+}
+
+function validChatPayload(extra = {}) {
+  return {
+    model: 'deepseek-flash',
+    thinking: false,
+    search: true,
+    title: true,
+    messages: [
+      { role: 'latest_reminder', content: '2026-12-06,星期日,Web,中文' },
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: [{ type: 'text', text: '你好！' }] },
+      { role: 'user', content: '再说一次' },
+    ],
+    ...extra,
+  };
+}
+
+test('chat payload accepts text history and drops unknown fields', () => {
+  const payload = normalizeChatPayload(validChatPayload({ system: 'ignored', safety_check: { level: 'low' } }));
+  assert.equal(payload.model, 'deepseek-flash');
+  assert.equal(payload.thinking, false);
+  assert.equal(payload.search, true);
+  assert.equal(payload.title, true);
+  assert.equal(payload.messages.length, 4);
+  assert.equal(payload.maxTokens, null);
+});
+
+test('chat payload rejects malformed envelopes before any network I/O', () => {
+  assert.equal(normalizeChatPayload(null), null);
+  assert.equal(normalizeChatPayload('x'), null);
+  assert.equal(normalizeChatPayload([]), null);
+  assert.equal(normalizeChatPayload(validChatPayload({ model: 'bad model!' })), null);
+  assert.equal(normalizeChatPayload(validChatPayload({ messages: [] })), null);
+  assert.equal(
+    normalizeChatPayload(validChatPayload({ messages: [{ role: 'system', content: 'x' }] })),
+    null,
+  );
+  assert.equal(
+    normalizeChatPayload(
+      validChatPayload({ messages: [{ role: 'user', content: [{ type: 'image', source: {} }] }] }),
+    ),
+    null,
+  );
+  assert.equal(
+    normalizeChatPayload(
+      validChatPayload({ messages: [{ role: 'user', content: 'x'.repeat(__test.MAX_CHAT_CHARS + 1) }] }),
+    ),
+    null,
+  );
+});
+
+test('upstream body fixes the system prompt, safety level and tools', () => {
+  const body = buildUpstreamBody(normalizeChatPayload(validChatPayload()));
+  assert.equal(body.model, 'deepseek-flash');
+  assert.equal(body.system, API_SYSTEM_PROMPT);
+  assert.deepEqual(body.thinking, { type: 'disabled' });
+  assert.deepEqual(body.safety_check, { level: 'high' });
+  assert.deepEqual(body.tools, [
+    { type: 'deepseek_read_url', name: 'deepseek_read_url' },
+    { type: 'deepseek_web_search', name: 'deepseek_web_search' },
+  ]);
+  assert.deepEqual(body.title, { enabled: true });
+  assert.equal(body.stream, true);
+  assert.equal('max_tokens' in body, false);
+
+  const lean = buildUpstreamBody(normalizeChatPayload(validChatPayload({ search: false, title: false })));
+  assert.deepEqual(lean.tools, [{ type: 'deepseek_read_url', name: 'deepseek_read_url' }]);
+  assert.equal('title' in lean, false);
+});
+
+test('chat route answers key-missing and unsupported without calling upstream', async () => {
+  const missing = await handleChatRequest(chatCtx({ resolve: async () => undefined }), chatPost(validChatPayload()));
+  assert.equal(missing.status, 401);
+  assert.equal((await missing.json()).error, 'key-missing');
+
+  const unsupported = await handleChatRequest(chatCtx(undefined), chatPost(validChatPayload()));
+  assert.equal(unsupported.status, 503);
+  assert.equal((await unsupported.json()).error, 'unsupported');
+});
+
+test('chat route proxies the stream and forwards the shared key', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('event: message_start\ndata: {"type":"message_start"}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+  try {
+    const response = await handleChatRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test', source: 'store' }) }),
+      chatPost(validChatPayload()),
+    );
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type'), /text\/event-stream/);
+    assert.equal(await response.text(), 'event: message_start\ndata: {"type":"message_start"}\n\n');
+    assert.equal(captured.url, 'https://api.deepseek.com/anthropic/v1/messages');
+    assert.equal(captured.init.headers['x-api-key'], 'sk-test');
+    assert.equal(captured.init.redirect, 'error');
+    const body = JSON.parse(captured.init.body);
+    assert.equal(body.system, API_SYSTEM_PROMPT);
+    assert.equal(body.stream, true);
+    assert.deepEqual(body.title, { enabled: true });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('chat route maps an upstream rejection onto a stable code', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: { message: 'insufficient balance' } }), {
+      status: 402,
+      headers: { 'content-type': 'application/json' },
+    });
+  try {
+    const response = await handleChatRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      chatPost(validChatPayload()),
+    );
+    assert.equal(response.status, 402);
+    const body = await response.json();
+    assert.equal(body.error, 'quota');
+    assert.equal(body.message, 'insufficient balance');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('models route maps the official listing and never returns the key', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return Response.json({
+      object: 'list',
+      data: [
+        {
+          id: 'deepseek-flash',
+          name: 'DeepSeek-V4.1-Flash',
+          context_window: 1048576,
+          max_output_tokens: 393216,
+          effort: { supported_levels: ['low', 'high', 'max'], default_level: 'high' },
+        },
+        { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro' },
+      ],
+    });
+  };
+  try {
+    const response = await handleModelsRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      new Request('http://127.0.0.1:3080' + MODELS_ROUTE_PATH),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.models.length, 2);
+    assert.deepEqual(body.models[0], {
+      id: 'deepseek-flash',
+      name: 'DeepSeek-V4.1-Flash',
+      contextWindow: 1048576,
+      maxOutputTokens: 393216,
+      efforts: ['low', 'high', 'max'],
+      defaultEffort: 'high',
+    });
+    assert.equal(captured.url, 'https://api.deepseek.com/models');
+    assert.equal(captured.init.headers.authorization, 'Bearer sk-test');
+    assert.equal(JSON.stringify(body).includes('sk-test'), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('key route reports configuration without exposing the value', async () => {
+  const configured = await handleKeyRequest(
+    chatCtx({ describe: async () => ({ configured: true, source: 'store', writable: true, masked: 'sk-…abcd' }) }),
+  );
+  const configuredBody = await configured.json();
+  assert.equal(configuredBody.configured, true);
+  assert.equal(configuredBody.source, 'store');
+  assert.equal(JSON.stringify(configuredBody).includes('sk-'), false);
+
+  const absent = await handleKeyRequest(chatCtx(undefined));
+  assert.equal((await absent.json()).supported, false);
 });
