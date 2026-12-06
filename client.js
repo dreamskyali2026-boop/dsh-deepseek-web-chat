@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.0.0';
+    const PLUGIN_VERSION = '3.0.1';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2227,10 +2227,10 @@ window.__ModuleLoader__.load({
       'api.providerNotice': '自定义供应商：计费与额度按该服务的规则。',
       'api.currentProvider': '当前：{name} · {protocol} · {model}',
       'settings.apiKeyCustomRequired': '自定义地址需要插件自己的 Key（尚未保存）',
-      'settings.apiKeyPlugin': '使用插件自己的 API Key（优先）',
+      'settings.apiKeyPlugin': '使用插件自己的 API Key（备用）',
       'settings.apiKeyShared': '使用 Harness 凭据（DEEPSEEK_API_KEY）',
       'settings.apiKeyCustom': '自定义 API Key',
-      'settings.apiKeyCustomHint': '留空则使用 Harness 的 DEEPSEEK_API_KEY；保存后只存在本机 Harness 凭据里，页面不会显示明文。',
+      'settings.apiKeyCustomHint': '官方优先使用 Harness 的 DEEPSEEK_API_KEY；这里保存的 Key 作为备用（官方 401 时会再试一次）。只存在本机 Harness 凭据里，页面不会显示明文。',
       'settings.apiKeyPlaceholder': 'sk-…（留空表示不覆盖）',
       'settings.apiKeySave': '保存',
       'settings.apiKeyClear': '清除自定义 Key',
@@ -2840,7 +2840,7 @@ window.__ModuleLoader__.load({
       'api.providerNotice': 'Custom provider: billing and quota follow that service.',
       'api.currentProvider': 'Using {name} · {protocol} · {model}',
       'settings.apiKeyCustomRequired': 'A custom endpoint needs the plugin\'s own key (not saved yet)',
-      'settings.apiKeyPlugin': 'Using the plugin\'s own API key (preferred)',
+      'settings.apiKeyPlugin': 'Using the plugin\'s own API key (fallback)',
       'settings.apiKeyShared': 'Using the Harness credential (DEEPSEEK_API_KEY)',
       'settings.apiKeyCustom': 'Custom API key',
       'settings.apiKeyCustomHint':
@@ -5925,8 +5925,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       if (state === null || state === undefined) return '';
       if (state.supported === false) return t('settings.apiKeyUnsupported');
       if (customEndpoint === true && state.pluginConfigured !== true) return t('settings.apiKeyCustomRequired');
+      if (state.sharedConfigured === true) return t('settings.apiKeyShared');
       if (state.pluginConfigured === true) return t('settings.apiKeyPlugin');
-      if (state.configured === true) return t('settings.apiKeyShared');
       return t('settings.apiKeyMissing');
     }
 

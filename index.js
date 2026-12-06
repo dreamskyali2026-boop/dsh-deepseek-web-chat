@@ -346,18 +346,30 @@ async function resolveApiKey(ctx, options) {
   const custom = options === true || (options !== null && typeof options === 'object' && options.custom === true);
   const credentials = ctx.get('credentials');
   if (credentials === undefined || credentials === null) return { unsupported: true };
-  const pluginKey = await readPluginKey(credentials);
-  if (pluginKey !== '') return { value: pluginKey, source: 'plugin' };
   // A custom endpoint must never receive the shared DeepSeek key.
-  if (custom) return { missing: true, custom: true };
-  if (typeof credentials.resolve !== 'function') return { unsupported: true };
-  try {
-    const hit = await credentials.resolve(API_KEY_REF);
-    const value = hit !== null && typeof hit === 'object' && typeof hit.value === 'string' ? hit.value.trim() : '';
-    return value === '' ? { missing: true } : { value, source: 'shared' };
-  } catch (error) {
-    return { missing: true };
+  if (custom) {
+    const pluginKey = await readPluginKey(credentials);
+    return pluginKey === '' ? { missing: true, custom: true } : { value: pluginKey, source: 'plugin' };
   }
+  // The Harness credential is the canonical official key; a plugin key is only
+  // used when the Harness has none, or as the retry key after an upstream 401.
+  let sharedKey = '';
+  if (typeof credentials.resolve === 'function') {
+    try {
+      const hit = await credentials.resolve(API_KEY_REF);
+      sharedKey = hit !== null && typeof hit === 'object' && typeof hit.value === 'string' ? hit.value.trim() : '';
+    } catch (error) {
+      sharedKey = '';
+    }
+  }
+  const pluginKey = await readPluginKey(credentials);
+  if (sharedKey !== '') {
+    return pluginKey !== '' && pluginKey !== sharedKey
+      ? { value: sharedKey, source: 'shared', alternate: pluginKey }
+      : { value: sharedKey, source: 'shared' };
+  }
+  if (pluginKey !== '') return { value: pluginKey, source: 'plugin' };
+  return typeof credentials.resolve === 'function' ? { missing: true } : { unsupported: true };
 }
 
 /**
@@ -605,11 +617,13 @@ async function handleChatRequest(ctx, request) {
 
   let provider = null;
   let keyValue = '';
+  let alternateKey = '';
   if (payload.providerId === 'official') {
     const key = await resolveApiKey(ctx);
     if (key.unsupported === true) return failure(503, 'unsupported');
     if (key.missing === true) return failure(401, 'key-missing');
     keyValue = key.value;
+    alternateKey = typeof key.alternate === 'string' ? key.alternate : '';
   } else if (payload.providerId === '__legacy') {
     provider = { id: 'legacy', baseUrl: payload.baseUrl, protocol: payload.protocol };
     const key = await resolveApiKey(ctx, { custom: true });
@@ -641,6 +655,25 @@ async function handleChatRequest(ctx, request) {
       redirect: 'error',
       signal: request.signal,
     });
+    if (upstream.status === 401 && alternateKey !== '' && alternateKey !== keyValue) {
+      // The Harness key may be stale while the plugin key still works: retry
+      // once with the alternate, then keep whatever the second attempt says.
+      const retryHeaders = { ...headers };
+      if (spec.protocol === 'openai' || spec.protocol === 'openai-responses') {
+        retryHeaders.authorization = 'Bearer ' + alternateKey;
+      } else {
+        retryHeaders['x-api-key'] = alternateKey;
+      }
+      await upstream.body?.cancel().catch(() => {});
+      upstream = await globalThis.fetch(spec.url, {
+        method: 'POST',
+        headers: retryHeaders,
+        body: JSON.stringify(spec.body),
+        redirect: 'error',
+        signal: request.signal,
+      });
+      keyValue = alternateKey;
+    }
   } catch (error) {
     if (request.signal.aborted) return failure(499, 'aborted');
     return failure(502, 'network');
@@ -790,7 +823,7 @@ async function describeKeyState(credentials) {
   return {
     supported: true,
     configured: pluginConfigured || sharedConfigured,
-    source: pluginConfigured ? 'plugin' : sharedConfigured ? 'shared' : null,
+    source: sharedConfigured ? 'shared' : pluginConfigured ? 'plugin' : null,
     pluginConfigured,
     sharedConfigured,
   };

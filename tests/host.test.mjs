@@ -490,8 +490,9 @@ test('key route stores, reports and clears a plugin-owned key', async () => {
   assert.equal(before.pluginConfigured, false);
 
   const saved = await (await handleKeyRequest(ctx, keyPost({ key: 'sk-plugin-123456' }))).json();
-  assert.equal(saved.source, 'plugin');
+  assert.equal(saved.source, 'shared');
   assert.equal(saved.pluginConfigured, true);
+  assert.equal(saved.sharedConfigured, true);
   assert.equal(saved.configured, true);
   assert.deepEqual(credentials.map.get('dsh-deepseek-web-chat/api-key'), {
     kind: 'api-key',
@@ -504,12 +505,12 @@ test('key route stores, reports and clears a plugin-owned key', async () => {
   assert.equal(credentials.map.has('dsh-deepseek-web-chat/api-key'), false);
 });
 
-test('chat route prefers the plugin-owned key over the shared reference', async () => {
+test('official chat uses the Harness key and falls back to the plugin key', async () => {
   const credentials = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin-key' } });
   const original = globalThis.fetch;
-  let captured = null;
+  const seen = [];
   globalThis.fetch = async (url, init) => {
-    captured = { url, init };
+    seen.push(init.headers['x-api-key'] || init.headers.authorization);
     return new Response('data: {"type":"message_stop"}\n\n', {
       status: 200,
       headers: { 'content-type': 'text/event-stream' },
@@ -518,7 +519,38 @@ test('chat route prefers the plugin-owned key over the shared reference', async 
   try {
     const response = await handleChatRequest(chatCtx(credentials), chatPost(validChatPayload()));
     assert.equal(response.status, 200);
-    assert.equal(captured.init.headers['x-api-key'], 'sk-plugin-key');
+    assert.deepEqual(seen, ['sk-shared-key']);
+
+    const pluginOnly = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin-key' } });
+    pluginOnly.resolve = async () => {
+      throw new Error('missing');
+    };
+    await handleChatRequest(chatCtx(pluginOnly), chatPost(validChatPayload()));
+    assert.deepEqual(seen, ['sk-shared-key', 'sk-plugin-key']);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('official chat retries a rejected Harness key with the plugin key', async () => {
+  const credentials = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin-key' } });
+  const original = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    const key = init.headers['x-api-key'];
+    seen.push(key);
+    if (key === 'sk-shared-key') {
+      return Response.json({ error: { message: 'invalid api key' } }, { status: 401 });
+    }
+    return new Response('data: {"type":"message_stop"}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+  try {
+    const response = await handleChatRequest(chatCtx(credentials), chatPost(validChatPayload()));
+    assert.equal(response.status, 200);
+    assert.deepEqual(seen, ['sk-shared-key', 'sk-plugin-key']);
   } finally {
     globalThis.fetch = original;
   }
