@@ -27,6 +27,14 @@ const {
   handleKeyRequest,
   handleProvidersRequest,
   handleInfoRequest,
+  TITLE_ROUTE_PATH,
+  handleTitleRequest,
+  normalizeTitlePayload,
+  buildTitleRequest,
+  parseTitleResponse,
+  normalizeTitleText,
+  TITLE_SYSTEM_PROMPT,
+  TITLE_STABILITY_PROMPT,
   HOST_VERSION,
 } = __test;
 
@@ -85,16 +93,26 @@ function queryFor(events, extras = {}) {
 
 test('host apply registers the authenticated routes once', () => {
   const { routes, effects } = createHost(undefined);
-  assert.equal(routes.length, 6);
+  assert.equal(routes.length, 7);
   assert.deepEqual(
     routes.map((route) => route.path),
-    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH, __test.PROVIDERS_ROUTE_PATH, __test.INFO_ROUTE_PATH],
+    [
+      '/api/deepseek-web-chat.message',
+      CHAT_ROUTE_PATH,
+      MODELS_ROUTE_PATH,
+      KEY_ROUTE_PATH,
+      __test.PROVIDERS_ROUTE_PATH,
+      __test.INFO_ROUTE_PATH,
+      TITLE_ROUTE_PATH,
+    ],
   );
   assert.deepEqual(routes[0].methods, ['POST']);
   assert.equal(routes[0].requestBody, 'buffered');
   assert.equal(routes[1].requestBody, 'streaming');
   assert.deepEqual(routes[2].methods, ['GET']);
   assert.deepEqual(routes[3].methods, ['GET', 'POST']);
+  assert.deepEqual(routes[6].methods, ['POST']);
+  assert.equal(routes[6].requestBody, 'buffered');
   for (const route of routes) assert.equal(typeof route.fetch, 'function');
   assert.deepEqual(effects, [
     'deepseek-web-chat: assistant message route',
@@ -103,6 +121,7 @@ test('host apply registers the authenticated routes once', () => {
     'deepseek-web-chat: api key route',
     'deepseek-web-chat: api providers route',
     'deepseek-web-chat: info route',
+    'deepseek-web-chat: api title route',
   ]);
 });
 
@@ -1113,4 +1132,218 @@ test('host rejects an overlong system note', () => {
     system: '好'.repeat(2001),
   });
   assert.equal(payload.system, '');
+});
+
+/* ------------------------- follow-along titles ------------------------- */
+
+function titlePost(payload) {
+  return new Request('http://127.0.0.1:3080' + TITLE_ROUTE_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: typeof payload === 'string' ? payload : JSON.stringify(payload),
+  });
+}
+
+function validTitlePayload(extra = {}) {
+  return {
+    providerId: 'official',
+    model: 'deepseek-flash',
+    currentTitle: '',
+    messages: [
+      { turn: 1, text: '广州这几天天气怎么样？' },
+      { turn: 2, text: '今天几号' },
+    ],
+    ...extra,
+  };
+}
+
+function titleProviderStore(protocol = 'openai-responses', baseUrl = 'https://relay.example/v1') {
+  return keyStore({
+    'dsh-deepseek-web-chat/providers': {
+      kind: 'grant',
+      payload: {
+        providers: [{ id: 'p-cvte', name: 'CVTE', baseUrl, protocol, models: ['deepseek-flash'] }],
+      },
+    },
+    'dsh-deepseek-web-chat/provider-p-cvte': { kind: 'api-key', key: 'sk-provider-key' },
+  });
+}
+
+test('title text keeps one plain line and drops wrappers', () => {
+  assert.equal(normalizeTitleText('**广州天气**'), '广州天气');
+  assert.equal(normalizeTitleText('标题：广州天气\n说明'), '广州天气');
+  assert.equal(normalizeTitleText('“广州天气”'), '广州天气');
+  assert.equal(normalizeTitleText('  \n\n'), '');
+  assert.equal(normalizeTitleText('x'.repeat(200)).length, 80);
+  assert.equal(normalizeTitleText(null), '');
+  assert.equal(normalizeTitleText('第一行\n第二行'), '第一行');
+});
+
+test('title payload accepts the bounded envelope and rejects malformed input', () => {
+  const payload = normalizeTitlePayload(validTitlePayload({ unknown: true }));
+  assert.equal(payload.providerId, 'official');
+  assert.equal(payload.model, 'deepseek-flash');
+  assert.deepEqual(payload.messages.map((message) => message.turn), [1, 2]);
+  assert.equal('unknown' in payload, false);
+
+  assert.equal(normalizeTitlePayload(null), null);
+  assert.equal(normalizeTitlePayload('x'), null);
+  assert.equal(normalizeTitlePayload([]), null);
+  assert.equal(normalizeTitlePayload(validTitlePayload({ model: 'bad model!' })), null);
+  assert.equal(normalizeTitlePayload(validTitlePayload({ providerId: '__legacy' })), null);
+  assert.equal(normalizeTitlePayload(validTitlePayload({ providerId: 'p-ok' })).providerId, 'p-ok');
+  assert.equal(normalizeTitlePayload(validTitlePayload({ messages: [] })), null);
+  assert.equal(normalizeTitlePayload(validTitlePayload({ messages: [{ turn: 1, text: '' }] })), null);
+  assert.equal(normalizeTitlePayload(validTitlePayload({ messages: [{ turn: 1, text: 'x'.repeat(2001) }] })), null);
+  assert.equal(
+    normalizeTitlePayload(
+      validTitlePayload({
+        messages: Array.from({ length: 17 }, (_, index) => ({ turn: index + 1, text: '你好' })),
+      }),
+    ),
+    null,
+  );
+});
+
+test('title request frames the messages and anchors an existing title', () => {
+  const fresh = buildTitleRequest(normalizeTitlePayload(validTitlePayload()), null);
+  assert.equal(fresh.url, 'https://api.deepseek.com/anthropic/v1/messages');
+  assert.equal(fresh.protocol, 'anthropic');
+  assert.equal(fresh.body.system, TITLE_SYSTEM_PROMPT);
+  assert.equal(fresh.body.stream, false);
+  assert.equal(fresh.body.max_tokens, 512);
+  assert.match(fresh.body.messages[0].content, /Generate the session title/);
+  assert.match(fresh.body.messages[0].content, /广州这几天天气怎么样/);
+
+  const anchored = buildTitleRequest(
+    normalizeTitlePayload(validTitlePayload({ currentTitle: '广州天气' })),
+    null,
+  );
+  assert.match(anchored.body.system, /currentTitle/);
+  assert.equal(anchored.body.system, TITLE_SYSTEM_PROMPT + '\n' + TITLE_STABILITY_PROMPT);
+  assert.match(anchored.body.messages[0].content, /"currentTitle":"广州天气"/);
+});
+
+test('title request maps each custom protocol to its own shape', () => {
+  const payload = normalizeTitlePayload(validTitlePayload({ providerId: 'p-cvte', model: 'deepseek-flash' }));
+
+  const openai = buildTitleRequest(payload, { baseUrl: 'https://relay.example/v1', protocol: 'openai' });
+  assert.equal(openai.url, 'https://relay.example/v1/chat/completions');
+  assert.deepEqual(openai.body.messages[0].role, 'system');
+  assert.equal(openai.body.stream, false);
+  assert.equal(openai.body.max_tokens, 512);
+
+  const responses = buildTitleRequest(payload, { baseUrl: 'https://relay.example/v1', protocol: 'openai-responses' });
+  assert.equal(responses.url, 'https://relay.example/v1/responses');
+  assert.equal(responses.body.instructions, TITLE_SYSTEM_PROMPT);
+  assert.equal(responses.body.max_output_tokens, 512);
+  assert.deepEqual(responses.body.input[0].role, 'user');
+  assert.equal(responses.body.stream, false);
+
+  const anthropic = buildTitleRequest(payload, { baseUrl: 'https://relay.example', protocol: 'anthropic' });
+  assert.equal(anthropic.url, 'https://relay.example/v1/messages');
+  assert.equal(anthropic.body.system, TITLE_SYSTEM_PROMPT);
+  assert.equal(anthropic.body.stream, false);
+});
+
+test('title responses parse all three protocol shapes', () => {
+  assert.equal(parseTitleResponse('anthropic', { content: [{ type: 'text', text: '广州天气' }] }), '广州天气');
+  assert.equal(parseTitleResponse('anthropic', { content: [] }), '');
+  assert.equal(parseTitleResponse('openai', { choices: [{ message: { content: '广州天气' } }] }), '广州天气');
+  assert.equal(
+    parseTitleResponse('openai', { choices: [{ message: { content: [{ type: 'text', text: '广州天气' }] } }] }),
+    '广州天气',
+  );
+  assert.equal(parseTitleResponse('openai', { choices: [{ text: '广州天气' }] }), '广州天气');
+  assert.equal(parseTitleResponse('openai-responses', { output_text: '广州天气' }), '广州天气');
+  assert.equal(
+    parseTitleResponse('openai-responses', {
+      output: [{ type: 'message', content: [{ type: 'output_text', text: '广州天气' }] }],
+    }),
+    '广州天气',
+  );
+  assert.equal(parseTitleResponse('anthropic', null), '');
+});
+
+test('title route calls the official API and returns one normalized title', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return Response.json({ content: [{ type: 'text', text: '**广州天气**' }] });
+  };
+  try {
+    const response = await handleTitleRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      titlePost(validTitlePayload({ currentTitle: '广州天气查询' })),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.title, '广州天气');
+    assert.equal(captured.url, 'https://api.deepseek.com/anthropic/v1/messages');
+    assert.equal(captured.init.headers['x-api-key'], 'sk-test');
+    assert.equal(captured.init.headers.authorization, undefined);
+    const upstream = JSON.parse(captured.init.body);
+    assert.equal(upstream.stream, false);
+    assert.equal(upstream.max_tokens, 512);
+    assert.equal(upstream.model, 'deepseek-flash');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('title route uses the custom provider protocol and its own key', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return Response.json({ output_text: '广州天气' });
+  };
+  try {
+    const response = await handleTitleRequest(
+      chatCtx(titleProviderStore()),
+      titlePost(validTitlePayload({ providerId: 'p-cvte', model: 'deepseek-flash' })),
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).title, '广州天气');
+    assert.equal(captured.url, 'https://relay.example/v1/responses');
+    assert.equal(captured.init.headers.authorization, 'Bearer sk-provider-key');
+    assert.equal('x-api-key' in captured.init.headers, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('title route reports stable failures and never leaks the key', async () => {
+  const missing = await handleTitleRequest(chatCtx({ resolve: async () => undefined }), titlePost(validTitlePayload()));
+  assert.equal(missing.status, 401);
+  assert.equal((await missing.json()).error, 'key-missing');
+
+  const unsupported = await handleTitleRequest(chatCtx(undefined), titlePost(validTitlePayload()));
+  assert.equal(unsupported.status, 503);
+
+  const malformed = await handleTitleRequest(chatCtx({ resolve: async () => ({ value: 'sk-test' }) }), titlePost('x'));
+  assert.equal(malformed.status, 400);
+
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{"error":{"message":"model overloaded"}}', { status: 503 });
+  try {
+    const busy = await handleTitleRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      titlePost(validTitlePayload()),
+    );
+    assert.equal(busy.status, 502);
+    assert.equal((await busy.json()).error, 'server-busy');
+
+    globalThis.fetch = async () => Response.json({ content: [] });
+    const empty = await handleTitleRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      titlePost(validTitlePayload()),
+    );
+    assert.equal(empty.status, 502);
+    assert.equal((await empty.json()).error, 'title-empty');
+  } finally {
+    globalThis.fetch = original;
+  }
 });

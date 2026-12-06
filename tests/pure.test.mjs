@@ -171,6 +171,8 @@ const {
   apiReminder,
   apiSystemPrompt,
   apiReplyText,
+  apiTitleInput,
+  sanitizeApiTitle,
   apiTextSegments,
   apiInlineSegments,
   apiHostNotice,
@@ -1044,7 +1046,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '3.4.0');
+  assert.equal(parsed.version, '3.5.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -4268,4 +4270,74 @@ test('host version notice flags a stale or mismatched Host half', () => {
     key: 'api.hostMismatch',
     params: { host: '3.3.0', client: '3.4.0' },
   });
+});
+
+/* --------------------- follow-along conversation titles --------------------- */
+
+test('title input keeps the first message and the newest turns inside the budget', () => {
+  const session = {
+    messages: [
+      { role: 'user', text: '广州这几天天气怎么样？' },
+      { role: 'assistant', blocks: [{ type: 'text', text: '温暖，有阵雨' }] },
+      { role: 'user', text: '今天几号' },
+      { role: 'assistant', blocks: [{ type: 'text', text: '12 月 7 日' }] },
+      { role: 'user', text: '   ' },
+    ],
+  };
+  const input = apiTitleInput(session);
+  assert.equal(input.count, 2);
+  assert.deepEqual(input.messages, [
+    { turn: 1, text: '广州这几天天气怎么样？' },
+    { turn: 2, text: '今天几号' },
+  ]);
+  assert.deepEqual(apiTitleInput({ messages: [] }), { count: 0, messages: [] });
+  assert.deepEqual(apiTitleInput(null), { count: 0, messages: [] });
+});
+
+test('title input bounds long history and long single messages', () => {
+  const messages = Array.from({ length: 40 }, (_, index) => ({
+    role: 'user',
+    text: '第' + (index + 1) + '条：' + 'x'.repeat(300),
+  }));
+  const input = apiTitleInput({ messages });
+  assert.equal(input.count, 40);
+  assert.ok(input.messages.length <= 16 && input.messages.length >= 10);
+  assert.equal(input.messages[0].turn, 1);
+  assert.equal(input.messages[input.messages.length - 1].turn, 40);
+  const chars = input.messages.reduce((total, message) => total + message.text.length, 0);
+  assert.ok(chars <= 4000);
+  const single = apiTitleInput({ messages: [{ role: 'user', text: 'x'.repeat(9000) }] });
+  assert.equal(single.messages[0].text.length, 2000);
+});
+
+test('api title sanitizing strips markdown, prefixes and empty output', () => {
+  assert.equal(sanitizeApiTitle('**广州天气**'), '广州天气');
+  assert.equal(sanitizeApiTitle('标题：广州天气'), '广州天气');
+  assert.equal(sanitizeApiTitle('“广州天气”\n第二行'), '广州天气');
+  assert.equal(sanitizeApiTitle('   '), '');
+  assert.equal(sanitizeApiTitle(null), '');
+  assert.equal(sanitizeApiTitle('x'.repeat(200)).length, 80);
+});
+
+test('normalized sessions keep the title revision cursor', () => {
+  const session = normalizeApiSession({
+    id: 'chat-1234',
+    title: '广州天气',
+    titleAt: 3,
+    createdAt: 1,
+    updatedAt: 2,
+    model: 'deepseek-flash',
+    messages: [],
+  });
+  assert.equal(session.titleAt, 3);
+  const legacy = normalizeApiSession({
+    id: 'chat-5678',
+    title: '广州天气',
+    createdAt: 1,
+    updatedAt: 2,
+    model: 'deepseek-flash',
+    messages: [],
+  });
+  assert.equal(legacy.titleAt, 0);
+  assert.equal(createApiSession('deepseek-flash').titleAt, 0);
 });

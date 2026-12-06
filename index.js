@@ -30,8 +30,39 @@ const MODELS_ROUTE_PATH = '/api/deepseek-web-chat.models';
 const KEY_ROUTE_PATH = '/api/deepseek-web-chat.key';
 const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
+const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.4.0';
+const HOST_VERSION = '3.5.0';
+/** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
+const TITLE_TIMEOUT_MS = 40000;
+/** Longest title accepted from the model. */
+const MAX_TITLE_CHARS = 80;
+/** Longest user text kept for one message in a title input. */
+const MAX_TITLE_MESSAGE_CHARS = 2000;
+/** Total title input budget, mirroring DSH's experimental provider (4 KiB). */
+const MAX_TITLE_INPUT_CHARS = 4000;
+/** Largest title request accepted from the Client half (UTF-8 JSON). */
+const MAX_TITLE_BODY_BYTES = 65536;
+/** Human messages accepted in one title input. */
+const MAX_TITLE_MESSAGES = 16;
+/** Output cap for one title generation; reasoning models can spend tokens thinking before the one-line title. */
+const TITLE_MAX_TOKENS = 512;
+/** Base instruction: one plain-text line naming the conversation. */
+const TITLE_SYSTEM_PROMPT = [
+  'Create a concise title for an AI chat conversation from the supplied human messages.',
+  'Return only the title on one line, in plain text of natural language, with no quotes, prefix, explanation, Markdown, XML, or terminal control codes. No code is allowed.',
+  'Use the language of the messages.',
+  'Aim for about 5 words in non-CJK languages or 10 CJK characters.',
+  'If the messages give little to name, still return a short best-effort title, such as Greeting, instead of explaining.',
+  'Answer directly; do not reason about the title beyond what is needed.',
+].join('\n');
+/** Extra rules that keep an adequate generated title stable across turns. */
+const TITLE_STABILITY_PROMPT = [
+  'An existing title is supplied as currentTitle. If it still accurately describes the main topic or task, return it exactly unchanged.',
+  'Follow-up questions, additional details within the same topic, acknowledgements such as "thanks", and requests to continue do not by themselves justify a title change.',
+  'Do not reword, polish, shorten, or replace synonyms in an adequate title. Keeping its exact wording takes priority over the target length.',
+  'Change the title only when the messages materially change or expand the main topic or task so that the existing title is no longer accurate.',
+].join('\n');
 /** Official API origin and the Anthropic-compatible Messages endpoint. */
 const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com';
 const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
@@ -128,6 +159,16 @@ export function apply(ctx) {
         fetch: () => handleInfoRequest(),
       }),
     'deepseek-web-chat: info route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: TITLE_ROUTE_PATH,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleTitleRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api title route',
   );
 }
 
@@ -1501,6 +1542,288 @@ function sanitizeUpstreamMessage(text) {
     .slice(0, 300);
 }
 
+/**
+ * Normalize one model-produced title: first non-empty line, no wrapper
+ * emphasis, quotes or `title:` prefix, single line, bounded length.
+ * @param value - raw model text.
+ * @returns the title, or an empty string.
+ */
+function normalizeTitleText(value) {
+  if (typeof value !== 'string') return '';
+  const line =
+    value
+      .split(/\r?\n/u)
+      .map((item) => item.trim())
+      .find((item) => item.length > 0) ?? '';
+  const emphasis = /^(?<marker>\*{1,3})(?<inner>\S(?:.*\S)?)\k<marker>$/u.exec(line)?.groups;
+  let title =
+    emphasis !== undefined && !emphasis.inner.includes(emphasis.marker) ? emphasis.inner : line;
+  title = title.replace(/^(?:标题|title)\s*[:：]\s*/iu, '');
+  title = title.replace(/^["'“”「」『』]+/u, '').replace(/["'“”「」『』]+$/u, '');
+  return title
+    .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, MAX_TITLE_CHARS);
+}
+
+/**
+ * Validate the Client half's title envelope before any network I/O.
+ * @param raw - parsed request body.
+ * @returns the normalized payload, or null when invalid.
+ */
+function normalizeTitlePayload(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const model = typeof raw.model === 'string' ? raw.model.trim() : '';
+  if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) return null;
+  const providerId =
+    typeof raw.providerId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(raw.providerId) ? raw.providerId : null;
+  if (providerId === null || providerId === '__legacy') return null;
+  const currentTitle = normalizeTitleText(typeof raw.currentTitle === 'string' ? raw.currentTitle : '');
+  if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_TITLE_MESSAGES) {
+    return null;
+  }
+  const messages = [];
+  let chars = 0;
+  for (const item of raw.messages) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return null;
+    const text = typeof item.text === 'string' ? item.text.trim() : '';
+    if (text === '' || text.length > MAX_TITLE_MESSAGE_CHARS) return null;
+    chars += text.length;
+    if (chars > MAX_TITLE_INPUT_CHARS) return null;
+    messages.push({ turn: messages.length + 1, text });
+  }
+  return { providerId, model, currentTitle, messages };
+}
+
+/**
+ * Build the exact non-streaming upstream request for one title revision.
+ * @param payload - normalized title envelope.
+ * @param provider - resolved custom provider, or null for the official API.
+ * @returns `{ url, protocol, body }`.
+ */
+function buildTitleRequest(payload, provider) {
+  const anchored = payload.currentTitle !== '';
+  const system = anchored ? TITLE_SYSTEM_PROMPT + '\n' + TITLE_STABILITY_PROMPT : TITLE_SYSTEM_PROMPT;
+  const frame = anchored
+    ? 'Update the session title from this JSON object:\n' +
+      JSON.stringify({ currentTitle: payload.currentTitle, messages: payload.messages })
+    : 'Generate the session title from this JSON array of human messages:\n' + JSON.stringify(payload.messages);
+  const resolved = provider !== null && provider !== undefined ? provider : null;
+  if (resolved === null) {
+    return {
+      url: DEEPSEEK_MESSAGES_URL,
+      protocol: 'anthropic',
+      body: {
+        model: payload.model,
+        system,
+        messages: [{ role: 'user', content: frame }],
+        max_tokens: TITLE_MAX_TOKENS,
+        stream: false,
+      },
+    };
+  }
+  if (resolved.protocol === 'openai') {
+    return {
+      url: customMessagesUrl(resolved.baseUrl, 'openai'),
+      protocol: 'openai',
+      body: {
+        model: payload.model,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: frame },
+        ],
+        max_tokens: TITLE_MAX_TOKENS,
+        stream: false,
+      },
+    };
+  }
+  if (resolved.protocol === 'openai-responses') {
+    return {
+      url: customMessagesUrl(resolved.baseUrl, 'openai-responses'),
+      protocol: 'openai-responses',
+      body: {
+        model: payload.model,
+        instructions: system,
+        input: [{ role: 'user', content: frame }],
+        max_output_tokens: TITLE_MAX_TOKENS,
+        stream: false,
+      },
+    };
+  }
+  return {
+    url: customMessagesUrl(resolved.baseUrl, 'anthropic'),
+    protocol: 'anthropic',
+    body: {
+      model: payload.model,
+      system,
+      messages: [{ role: 'user', content: frame }],
+      max_tokens: TITLE_MAX_TOKENS,
+      stream: false,
+    },
+  };
+}
+
+/**
+ * Read one title out of a non-streaming response of the selected protocol.
+ * @param protocol - 'anthropic', 'openai' or 'openai-responses'.
+ * @param data - parsed JSON body.
+ * @returns the normalized title, or an empty string.
+ */
+function parseTitleResponse(protocol, data) {
+  if (data === null || typeof data !== 'object') return '';
+  if (protocol === 'openai') {
+    const choice = Array.isArray(data.choices) ? data.choices[0] : null;
+    if (choice === null || typeof choice !== 'object') return '';
+    const message = choice.message !== null && typeof choice.message === 'object' ? choice.message : null;
+    if (message !== null) {
+      if (typeof message.content === 'string') return normalizeTitleText(message.content);
+      if (Array.isArray(message.content)) {
+        const text = message.content
+          .map((part) => (part !== null && typeof part === 'object' && typeof part.text === 'string' ? part.text : ''))
+          .join(' ');
+        if (text.trim() !== '') return normalizeTitleText(text);
+      }
+    }
+    return typeof choice.text === 'string' ? normalizeTitleText(choice.text) : '';
+  }
+  if (protocol === 'openai-responses') {
+    if (typeof data.output_text === 'string' && data.output_text.trim() !== '') {
+      return normalizeTitleText(data.output_text);
+    }
+    const output = Array.isArray(data.output) ? data.output : [];
+    const parts = [];
+    for (const item of output) {
+      if (item === null || typeof item !== 'object' || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (part !== null && typeof part === 'object' && typeof part.text === 'string') parts.push(part.text);
+      }
+    }
+    return normalizeTitleText(parts.join(' '));
+  }
+  const content = Array.isArray(data.content) ? data.content : [];
+  const text = content
+    .map((block) => (block !== null && typeof block === 'object' && typeof block.text === 'string' ? block.text : ''))
+    .join(' ');
+  return normalizeTitleText(text);
+}
+
+/**
+ * Combine the request signal with the title deadline.
+ * @param signal - request abort signal.
+ * @returns a signal that aborts on either edge.
+ */
+function titleRequestSignal(signal) {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return signal;
+  const deadline = AbortSignal.timeout(TITLE_TIMEOUT_MS);
+  if (signal === undefined || signal === null) return deadline;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([signal, deadline]);
+  return deadline;
+}
+
+/**
+ * Parse one title request body; it is larger than the review route because it
+ * carries a bounded slice of the conversation as UTF-8.
+ * @param request - buffered request.
+ * @returns the parsed object, or null when the body is missing, too large or malformed.
+ */
+async function readTitleBody(request) {
+  try {
+    const declared = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_TITLE_BODY_BYTES) return null;
+    const text = await request.text();
+    if (text.length === 0 || text.length > MAX_TITLE_BODY_BYTES) return null;
+    const parsed = JSON.parse(text);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+  } catch (error) {
+    return null;
+  }
+}
+
+/**
+ * Generate one conversation title through the selected provider.
+ * @param ctx - Host plugin context.
+ * @param request - buffered POST request carrying the title envelope.
+ * @returns `{ ok, title }` or a small JSON failure; the Client keeps the old title on failure.
+ */
+async function handleTitleRequest(ctx, request) {
+  if (typeof globalThis.fetch !== 'function') return failure(503, 'unsupported');
+  const raw = await readTitleBody(request);
+  if (raw === null) return failure(400, 'invalid-request');
+  const payload = normalizeTitlePayload(raw);
+  if (payload === null) return failure(400, 'invalid-request');
+
+  let provider = null;
+  let keyValue = '';
+  let alternateKey = '';
+  if (payload.providerId === 'official') {
+    const key = await resolveApiKey(ctx);
+    if (key.unsupported === true) return failure(503, 'unsupported');
+    if (key.missing === true) return failure(401, 'key-missing');
+    keyValue = key.value;
+    alternateKey = typeof key.alternate === 'string' ? key.alternate : '';
+  } else {
+    provider = await readProviderById(ctx, payload.providerId);
+    if (provider === null) return failure(400, 'unknown-provider');
+    keyValue = await readProviderKey(ctx, provider.id);
+    if (keyValue === '') return failure(401, 'key-missing', 'provider requires its own API key');
+  }
+
+  const spec = buildTitleRequest(payload, provider);
+  const headers = { 'content-type': 'application/json', accept: 'application/json' };
+  if (spec.protocol === 'openai' || spec.protocol === 'openai-responses') {
+    headers.authorization = 'Bearer ' + keyValue;
+  } else {
+    headers['x-api-key'] = keyValue;
+    headers['anthropic-version'] = '2023-06-01';
+  }
+  const signal = titleRequestSignal(request.signal);
+
+  let upstream;
+  try {
+    upstream = await globalThis.fetch(spec.url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(spec.body),
+      redirect: 'error',
+      signal,
+    });
+    if (upstream.status === 401 && alternateKey !== '' && alternateKey !== keyValue) {
+      const retryHeaders = { ...headers };
+      if (spec.protocol === 'openai' || spec.protocol === 'openai-responses') {
+        retryHeaders.authorization = 'Bearer ' + alternateKey;
+      } else {
+        retryHeaders['x-api-key'] = alternateKey;
+      }
+      await upstream.body?.cancel().catch(() => {});
+      upstream = await globalThis.fetch(spec.url, {
+        method: 'POST',
+        headers: retryHeaders,
+        body: JSON.stringify(spec.body),
+        redirect: 'error',
+        signal,
+      });
+    }
+  } catch (error) {
+    if (request.signal.aborted) return failure(499, 'aborted');
+    return failure(502, 'network');
+  }
+  if (!upstream.ok) {
+    const text = await upstream.text().catch(() => '');
+    return upstreamFailure(upstream.status, text);
+  }
+  let data = null;
+  try {
+    data = await upstream.json();
+  } catch (error) {
+    return failure(502, 'protocol');
+  }
+  const title = parseTitleResponse(spec.protocol, data);
+  if (title === '') return failure(502, 'title-empty');
+  return Response.json({ ok: true, title }, { headers: { 'cache-control': 'no-store' } });
+}
+
 
 export const __test = {
   ROUTE_PATH,
@@ -1528,6 +1851,16 @@ export const __test = {
   PROVIDERS_ROUTE_PATH,
   handleInfoRequest,
   INFO_ROUTE_PATH,
+  TITLE_ROUTE_PATH,
+  handleTitleRequest,
+  normalizeTitlePayload,
+  buildTitleRequest,
+  parseTitleResponse,
+  normalizeTitleText,
+  TITLE_SYSTEM_PROMPT,
+  TITLE_STABILITY_PROMPT,
+  MAX_TITLE_CHARS,
+  MAX_TITLE_INPUT_CHARS,
   HOST_VERSION,
   PLUGIN_KEY_RECORD,
   normalizeCustomBaseUrl,

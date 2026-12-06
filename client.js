@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.4.0';
+    const PLUGIN_VERSION = '3.5.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -97,6 +97,15 @@ window.__ModuleLoader__.load({
     const API_KEY_ROUTE = 'api/deepseek-web-chat.key';
     const API_PROVIDERS_ROUTE = 'api/deepseek-web-chat.providers';
     const API_INFO_ROUTE = 'api/deepseek-web-chat.info';
+    const API_TITLE_ROUTE = 'api/deepseek-web-chat.title';
+    /** Auxiliary title call; a failure keeps the previous title. */
+    const API_TITLE_TIMEOUT_MS = 40000;
+    /** Human messages sent for one title revision. */
+    const API_TITLE_MAX_MESSAGES = 16;
+    /** Title input budget, matching the Host half and DSH's experimental provider (4 KiB). */
+    const API_TITLE_INPUT_CHARS = 4000;
+    /** Per-message clamp so one long pasted message cannot crowd out the rest. */
+    const API_TITLE_MESSAGE_CHARS = 2000;
     const API_MODELS = Object.freeze([
       Object.freeze({ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }),
       Object.freeze({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }),
@@ -133,6 +142,7 @@ window.__ModuleLoader__.load({
       apiShowReasoning: true,
       apiHistoryTurns: API_HISTORY_TURNS,
       apiAutoTitle: true,
+      apiFollowTitle: true,
       apiEndpoint: 'official',
       apiBaseUrl: '',
       apiProtocol: 'openai',
@@ -556,6 +566,8 @@ window.__ModuleLoader__.load({
           return Math.min(API_HISTORY_MAX, Math.max(1, Math.round(turns)));
         })(),
         apiAutoTitle: typeof raw.apiAutoTitle === 'boolean' ? raw.apiAutoTitle : DEFAULT_SETTINGS.apiAutoTitle,
+        apiFollowTitle:
+          typeof raw.apiFollowTitle === 'boolean' ? raw.apiFollowTitle : DEFAULT_SETTINGS.apiFollowTitle,
         apiProviderId:
           typeof raw.apiProviderId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(raw.apiProviderId)
             ? raw.apiProviderId
@@ -2170,6 +2182,9 @@ window.__ModuleLoader__.load({
       'api.searchHintCustom': '联网搜索由供应商执行：服务端不支持时开关会被忽略；可尝试把协议改成 Anthropic 兼容。',
       'settings.apiShowReasoning': '显示思考过程',
       'settings.apiAutoTitle': '自动生成对话标题',
+      'settings.apiAutoTitleHint': '回复结束后由模型给对话起名；关闭后新对话会一直显示「未命名对话」。',
+      'settings.apiFollowTitle': '随对话更新标题（实验性）',
+      'settings.apiFollowTitleHint': '根据所有消息生成标题，只在主要任务变化时更新，而不是只根据第一条消息生成。',
       'settings.apiHistoryTurns': '上下文轮数',
       'settings.apiHistoryTurnsHint': '每次请求最多带上的历史问答轮数。',
       'settings.apiKey': 'API Key',
@@ -2790,6 +2805,10 @@ window.__ModuleLoader__.load({
       'api.searchHintCustom': 'Web search runs on the provider: if the server does not support it the toggle is ignored; try the Anthropic-compatible protocol.',
       'settings.apiShowReasoning': 'Show the thinking process',
       'settings.apiAutoTitle': 'Auto-name chats',
+      'settings.apiAutoTitleHint': 'Name a chat with a model after a reply; when off, new chats stay untitled.',
+      'settings.apiFollowTitle': 'Follow the conversation (experimental)',
+      'settings.apiFollowTitleHint':
+        'Name chats from all messages and update only when the main task changes, not just from the first message.',
       'settings.apiHistoryTurns': 'Context turns',
       'settings.apiHistoryTurnsHint': 'Maximum history question/answer pairs sent with each request.',
       'settings.apiKey': 'API key',
@@ -5884,6 +5903,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return {
         id,
         title: typeof session.title === 'string' ? session.title.trim().slice(0, 80) : '',
+        titleAt: Number.isFinite(session.titleAt) ? Math.max(0, Math.round(session.titleAt)) : 0,
         createdAt,
         updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : createdAt,
         model: API_MODELS.some((model) => model.id === session.model) ? session.model : DEFAULT_SETTINGS.apiModel,
@@ -5922,6 +5942,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return {
         id: newApiId('chat'),
         title: '',
+        titleAt: 0,
         createdAt: now,
         updatedAt: now,
         model: API_MODELS.some((entry) => entry.id === model) ? model : DEFAULT_SETTINGS.apiModel,
@@ -5982,6 +6003,64 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
       }
       return parts.join('');
+    }
+
+    /**
+     * Collect the human messages used to name a conversation. The first message
+     * names the original task and the most recent ones carry a possible task
+     * change; both stay inside one bounded JSON input.
+     * @param session - API chat session.
+     * @returns `{ count, messages }`, where `count` is every non-empty user message.
+     */
+    function apiTitleInput(session) {
+      const texts = [];
+      for (const message of Array.isArray(session && session.messages) ? session.messages : []) {
+        if (message === null || typeof message !== 'object' || message.role !== 'user') continue;
+        const text = typeof message.text === 'string' ? message.text.trim() : '';
+        if (text === '') continue;
+        texts.push(text.slice(0, API_TITLE_MESSAGE_CHARS));
+      }
+      const count = texts.length;
+      if (count === 0) return { count: 0, messages: [] };
+      // The first message anchors the original task; the newest messages carry
+      // a possible task change, so they are filled in from the end backwards.
+      const first = texts[0].slice(0, count === 1 ? API_TITLE_MESSAGE_CHARS : 1200);
+      const messages = [{ turn: 1, text: first }];
+      let used = first.length;
+      const recent = [];
+      for (let index = count - 1; index >= 1 && recent.length < API_TITLE_MAX_MESSAGES - 1; index -= 1) {
+        const room = API_TITLE_INPUT_CHARS - used;
+        if (room <= 0) break;
+        const value = texts[index].length > room ? texts[index].slice(0, room) : texts[index];
+        recent.push({ turn: index + 1, text: value });
+        used += value.length;
+      }
+      recent.reverse();
+      return { count, messages: messages.concat(recent) };
+    }
+
+    /**
+     * Normalize one model title: first non-empty line, no wrapper emphasis,
+     * quotes or `title:` prefix, single line, bounded length.
+     * @param value - raw model text.
+     * @returns the title, or an empty string.
+     */
+    function sanitizeApiTitle(value) {
+      if (typeof value !== 'string') return '';
+      const line =
+        value
+          .split(/\r?\n/u)
+          .map((item) => item.trim())
+          .find((item) => item.length > 0) ?? '';
+      const emphasis = /^(?<marker>\*{1,3})(?<inner>\S(?:.*\S)?)\k<marker>$/u.exec(line)?.groups;
+      let title = emphasis !== undefined && !emphasis.inner.includes(emphasis.marker) ? emphasis.inner : line;
+      title = title.replace(/^(?:标题|title)\s*[:：]\s*/iu, '');
+      title = title.replace(/^["'“”「」『』]+/u, '').replace(/["'“”「」『』]+$/u, '');
+      return title
+        .replace(/[\u0000-\u001f\u007f]+/gu, ' ')
+        .replace(/\s+/gu, ' ')
+        .trim()
+        .slice(0, 80);
     }
 
     /** Merge one streaming event into the reply. */
@@ -6415,6 +6494,28 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       });
     }
 
+    /**
+     * Ask the Host half for one title revision.
+     * @param payload - provider, model, previous title and human messages.
+     * @param signal - abort signal for the auxiliary call.
+     * @returns the generated title, or null when the route or the model failed.
+     */
+    async function fetchApiTitle(payload, signal) {
+      if (typeof fetch !== 'function') return null;
+      const response = await fetch(apiRouteUrl(API_TITLE_ROUTE), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'same-origin',
+        signal,
+      });
+      if (!response.ok) return null;
+      const data = await response.json().catch(() => null);
+      return data !== null && typeof data === 'object' && data.ok === true && typeof data.title === 'string'
+        ? data.title
+        : null;
+    }
+
     async function fetchApiKeyState() {
       if (typeof fetch !== 'function') return emptyApiKeyState(false);
       try {
@@ -6773,6 +6874,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const abortRef = React.useRef(null);
       const frameRef = React.useRef(0);
       const pendingRef = React.useRef(null);
+      const titleAbortRef = React.useRef(null);
+      const backfillRef = React.useRef(false);
       const locale = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language) ? 'zh' : 'en';
       const [hostInfo, setHostInfo] = React.useState(null);
       const [pickerOpen, setPickerOpen] = React.useState(false);
@@ -6804,6 +6907,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           if (abortRef.current !== null) {
             try {
               abortRef.current.abort();
+            } catch (cause) {
+              /* Already aborted. */
+            }
+          }
+          if (titleAbortRef.current !== null) {
+            try {
+              titleAbortRef.current.abort();
             } catch (cause) {
               /* Already aborted. */
             }
@@ -6840,6 +6950,26 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         };
       }, [keyRevision, settings.apiProviderId]);
 
+      // Backfill one name for the conversation the panel opens on, so an older
+      // untitled session (especially from a custom provider) gets a title too.
+      React.useEffect(() => {
+        // A custom provider only resolves after its registry loads; naming a
+        // session before that would route the request through the wrong key.
+        if (settings.apiProviderId !== 'official' && providersReady !== true) return;
+        if (backfillRef.current) return;
+        backfillRef.current = true;
+        if (settings.apiAutoTitle !== true || settings.apiFollowTitle !== true) return;
+        const current = storeRef.current;
+        const session = current.sessions.find((row) => row.id === current.activeId);
+        if (session === undefined || session.title !== '' || session.messages.length === 0) return;
+        const input = apiTitleInput(session);
+        if (input.count === 0) return;
+        const titleModel = modelOptions.some((option) => option.id === session.model) ? session.model : selectedModel;
+        void refreshTitle(session.id, effectiveProviderId, titleModel);
+        // Runs once per mounted panel; later names follow completed replies.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [providersReady]);
+
       React.useEffect(() => {
         if (pickerOpen !== true) return undefined;
         const onPointerDown = (event) => {
@@ -6874,6 +7004,62 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         storeRef.current = next;
         setStore(next);
         saveApiStore(next);
+      }, []);
+
+      /**
+       * Ask for one title revision after a reply, then update the sidebar row.
+       * Failures are silent: the previous title stays and the next turn retries.
+       * @param sessionId - conversation to name.
+       * @param providerId - provider used by the finished reply.
+       * @param model - model used by the finished reply.
+       */
+      const refreshTitle = React.useCallback(async (sessionId, providerId, model) => {
+        const session = storeRef.current.sessions.find((row) => row.id === sessionId);
+        if (session === undefined) return;
+        const input = apiTitleInput(session);
+        if (input.count === 0 || input.messages.length === 0) return;
+        // The official stream already names the first turn; never pay twice for it.
+        if (session.title !== '' && input.count <= 1) return;
+        if (session.title !== '' && session.titleAt === input.count) return;
+        if (titleAbortRef.current !== null) {
+          try {
+            titleAbortRef.current.abort();
+          } catch (cause) {
+            /* Already aborted. */
+          }
+        }
+        const controller = new AbortController();
+        titleAbortRef.current = controller;
+        const timer = setTimeout(() => controller.abort(), API_TITLE_TIMEOUT_MS);
+        try {
+          const title = await fetchApiTitle(
+            {
+              providerId,
+              model,
+              currentTitle: session.title,
+              messages: input.messages,
+            },
+            controller.signal,
+          );
+          const clean = sanitizeApiTitle(title);
+          if (clean === '') return;
+          const latest = storeRef.current;
+          const target = latest.sessions.find((row) => row.id === sessionId);
+          if (target === undefined) return;
+          if (target.title === clean && target.titleAt === input.count) return;
+          const sessions = latest.sessions.map((row) =>
+            row.id === sessionId ? { ...row, title: clean, titleAt: input.count } : row,
+          );
+          const next = { ...latest, sessions };
+          storeRef.current = next;
+          setStore(next);
+          saveApiStore(next);
+        } catch (error) {
+          /* A failed title revision keeps the previous name. */
+        } finally {
+          clearTimeout(timer);
+          if (titleAbortRef.current === controller) titleAbortRef.current = null;
+        }
       }, []);
 
       const patchReply = React.useCallback((sessionId, replyId, updater) => {
@@ -6990,6 +7176,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               notePetActivity('done');
             } catch (cause) {
               /* The pet is best effort. */
+            }
+            if (settings.apiAutoTitle === true && settings.apiFollowTitle === true) {
+              void refreshTitle(sessionId, effectiveProviderId, effectiveModel);
             }
           }
           setError(typeof code === 'string' && code !== '' ? { code, message: typeof message === 'string' ? message : '' } : null);
@@ -7153,9 +7342,22 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const selectSession = (id) => {
         if (busyRef.current) return;
         const current = storeRef.current;
-        if (!current.sessions.some((session) => session.id === id)) return;
+        const target = current.sessions.find((session) => session.id === id);
+        if (target === undefined) return;
         persist({ ...current, activeId: id });
         setError(null);
+        // Older conversations may predate follow-along titles, or come from a
+        // custom provider that never had server-side titles: name them now.
+        if (
+          providerPending !== true &&
+          settings.apiAutoTitle === true &&
+          settings.apiFollowTitle === true &&
+          target.title === '' &&
+          target.messages.length > 0
+        ) {
+          const titleModel = modelOptions.some((option) => option.id === target.model) ? target.model : selectedModel;
+          void refreshTitle(id, effectiveProviderId, titleModel);
+        }
       };
 
       const refreshKey = async () => {
@@ -14125,8 +14327,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                         : null,
                       providerNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, providerNotice),
                     ),
-                    currentApiProvider === null
-                      ? settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null)
+                    settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', 'settings.apiAutoTitleHint'),
+                    settings.apiAutoTitle === true
+                      ? settingsCheck('apiFollowTitle', 'settings.apiFollowTitle', 'settings.apiFollowTitleHint')
                       : null,
                     settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
                     settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
@@ -16279,6 +16482,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiReminder,
         apiSystemPrompt,
         apiReplyText,
+        apiTitleInput,
+        sanitizeApiTitle,
+        API_TITLE_ROUTE,
         apiTextSegments,
         apiInlineSegments,
         apiMarkdownBlocks,

@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.4.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.5.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -30,7 +30,7 @@
 
 1. 先确保 **设置 → 模型 → DeepSeek** 卡片里已保存 API Key（官方默认使用它）；也可以在面板设置的「API 聊天」里保存一份**插件自己的 Key**，作为官方 Key 被拒（401）时的备用。两者都存本机 Harness 凭据，不显示明文。
 2. 打开 DeepSeek 面板 → 顶栏齿轮 → **聊天来源** 选 **API（DeepSeek 官方）**。
-3. 面板会换成 API 会话界面：可切换 `deepseek-flash` / `deepseek-v4-pro`，开关「深度思考」和「搜索」，支持流式输出、停止、失败重试和自动标题；对话保存在本机。
+3. 面板会换成 API 会话界面：可切换 `deepseek-flash` / `deepseek-v4-pro`，开关「深度思考」和「搜索」，支持流式输出、停止、失败重试，以及会随对话更新的会话标题；对话保存在本机。
 
 要点：
 
@@ -38,6 +38,7 @@
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
 - **自定义供应商**：设置 → API 聊天 → 供应商，可添加任意服务（名称、Base URL、协议、模型列表、单独的 API Key），面板顶栏一键切换；DeepSeek 官方只是其中一个内置供应商。
 - **Markdown 渲染**：回复里的标题、加粗、斜体、行内代码、代码块、列表、引用、分割线和链接都会正常排版，不再显示 `**`、`###` 这类原始符号；只做安全渲染，不使用 `innerHTML`。
+- **随对话更新的标题**：设置 → API 聊天 → 「自动生成对话标题」+「随对话更新标题（实验性）」。每条回复结束后，Host 会用当前供应商和模型发起一次非流式的辅助请求（输出上限 512 token）：输入是第一条与最近若干条用户消息（合计 4000 字符以内），已有标题会一起带上，并要求模型「能准确描述主要任务就原样保留」。因此追问、补充细节、说「继续」不会改标题，只有话题明显变化时才更新；官方与自定义供应商都适用，自定义供应商首次回复后也会有标题。失败或超时保持旧标题，不阻塞聊天；官方首条消息仍复用同一次回复里的服务端标题，不再多发一次标题请求。旧的自定义供应商会话在打开时会补生成一次标题。
 - **DeepSeek 风格界面**：API 聊天左侧是按今天 / 昨天 / 7 天内 / 30 天内分组的会话列表，右侧是居中的欢迎页、气泡消息和圆角输入卡片，深度思考 / 智能搜索以胶囊开关放在输入框下方；面板变窄时侧栏自动收起，可用左上角按钮展开。
 - **模型切换**：输入框右下角是模型按钮，弹出带搜索的分组列表（DeepSeek 官方 + 每个供应商），点一行同时切换供应商和模型，选中项带勾；设置里的「模型」沿用 DSH 的卡片式管理：官方与自定义供应商各一行、绿点表示 Key 已配置、虚线「+ 添加提供商」。
 - 协议支持 OpenAI Chat Completions（`/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic（`/v1/messages`）；OpenAI 两种协议的 SSE 都由 Host 重写成同一套事件，面板行为不变。
