@@ -23,6 +23,7 @@ const {
   handleChatRequest,
   handleModelsRequest,
   handleKeyRequest,
+  handleProvidersRequest,
 } = __test;
 
 function createHost(sessionQuery) {
@@ -80,10 +81,10 @@ function queryFor(events, extras = {}) {
 
 test('host apply registers the authenticated routes once', () => {
   const { routes, effects } = createHost(undefined);
-  assert.equal(routes.length, 4);
+  assert.equal(routes.length, 5);
   assert.deepEqual(
     routes.map((route) => route.path),
-    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH],
+    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH, __test.PROVIDERS_ROUTE_PATH],
   );
   assert.deepEqual(routes[0].methods, ['POST']);
   assert.equal(routes[0].requestBody, 'buffered');
@@ -96,6 +97,7 @@ test('host apply registers the authenticated routes once', () => {
     'deepseek-web-chat: api chat route',
     'deepseek-web-chat: api models route',
     'deepseek-web-chat: api key route',
+    'deepseek-web-chat: api providers route',
   ]);
 });
 
@@ -599,7 +601,7 @@ test('custom messages URLs follow the selected protocol', () => {
 
 test('custom payloads require a URL and keep thinking/search but not the title extension', () => {
   const payload = normalizeChatPayload(customChat());
-  assert.equal(payload.endpoint, 'custom');
+  assert.equal(payload.providerId, '__legacy');
   assert.equal(payload.baseUrl, 'https://relay.example/v1');
   assert.equal(payload.protocol, 'openai');
   assert.equal(payload.thinking, true);
@@ -856,6 +858,160 @@ test('Responses API requests use Bearer auth and the custom URL', async () => {
     assert.equal(captured.url, 'https://relay.example/v1/responses');
     assert.equal(captured.init.headers.authorization, 'Bearer sk-plugin');
     assert.equal(JSON.parse(captured.init.body).input.length, 3);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+/* ------------------------- provider registry ------------------------- */
+
+function providerStore() {
+  const records = new Map();
+  const credentials = {
+    records,
+    readRecord: async (key) => records.get(key),
+    describeRecord: async (key) => ({ configured: records.has(key), writable: true }),
+    modifyRecord: async (key, mutate) => {
+      const next = await mutate(records.get(key));
+      if (next !== undefined) records.set(key, next);
+      return next;
+    },
+    deleteRecord: async (key) => {
+      records.delete(key);
+    },
+    resolve: async () => ({ value: 'sk-shared' }),
+    describe: async () => ({ configured: true, source: 'store' }),
+  };
+  return credentials;
+}
+
+function providersPost(payload) {
+  return new Request('http://127.0.0.1:3080' + __test.PROVIDERS_ROUTE_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+test('provider registry saves, lists and deletes providers without leaking keys', async () => {
+  const credentials = providerStore();
+  const ctx = chatCtx(credentials);
+  const save = await handleProvidersRequest(
+    ctx,
+    providersPost({
+      name: '我的中转',
+      baseUrl: 'https://relay.example/v1',
+      protocol: 'openai-responses',
+      models: 'relay-a, relay-b',
+      key: 'sk-provider-123456',
+    }),
+  );
+  assert.equal(save.status, 200);
+  const savedBody = await save.json();
+  assert.equal(savedBody.providers.length, 1);
+  assert.equal(savedBody.providers[0].name, '我的中转');
+  assert.equal(savedBody.providers[0].baseUrl, 'https://relay.example/v1');
+  assert.equal(savedBody.providers[0].protocol, 'openai-responses');
+  assert.deepEqual(savedBody.providers[0].models, ['relay-a', 'relay-b']);
+  assert.equal(savedBody.providers[0].keyConfigured, true);
+  const id = savedBody.providers[0].id;
+  assert.match(id, /^p-/);
+  assert.equal(JSON.stringify(savedBody).includes('sk-provider'), false);
+
+  const listed = await (await handleProvidersRequest(ctx, new Request('http://x' + __test.PROVIDERS_ROUTE_PATH))).json();
+  assert.equal(listed.providers.length, 1);
+  assert.deepEqual(credentials.records.get('dsh-deepseek-web-chat/provider-' + id), {
+    kind: 'api-key',
+    key: 'sk-provider-123456',
+  });
+
+  const update = await (
+    await handleProvidersRequest(ctx, providersPost({ id, name: '改名', baseUrl: 'https://relay.example/v2', models: 'relay-c' }))
+  ).json();
+  assert.equal(update.providers[0].name, '改名');
+  assert.deepEqual(update.providers[0].models, ['relay-c']);
+
+  const removed = await (await handleProvidersRequest(ctx, providersPost({ action: 'delete', id }))).json();
+  assert.equal(removed.providers.length, 0);
+  assert.equal(credentials.records.has('dsh-deepseek-web-chat/provider-' + id), false);
+});
+
+test('provider registry rejects bad input and caps the list', async () => {
+  const credentials = providerStore();
+  const ctx = chatCtx(credentials);
+  const bad = [
+    { name: '', baseUrl: 'https://relay.example', protocol: 'openai' },
+    { name: 'x', baseUrl: 'ftp://relay.example', protocol: 'openai' },
+    { name: 'x', baseUrl: 'https://relay.example', protocol: 'openai', key: 'bad key' },
+    { name: 'x', baseUrl: 'https://relay.example', protocol: 'openai', id: 'nope' },
+  ];
+  for (const payload of bad) {
+    const response = await handleProvidersRequest(ctx, providersPost(payload));
+    assert.equal(response.status, 400, JSON.stringify(payload));
+  }
+  for (let index = 0; index < 20; index += 1) {
+    const response = await handleProvidersRequest(
+      ctx,
+      providersPost({ name: 'p' + index, baseUrl: 'https://relay.example', protocol: 'openai' }),
+    );
+    assert.equal(response.status, 200);
+  }
+  const overflow = await handleProvidersRequest(
+    ctx,
+    providersPost({ name: 'overflow', baseUrl: 'https://relay.example', protocol: 'openai' }),
+  );
+  assert.equal(overflow.status, 400);
+  assert.equal((await overflow.json()).error, 'provider-limit');
+});
+
+test('chat uses a stored provider URL, protocol and its own key', async () => {
+  const credentials = providerStore();
+  const ctx = chatCtx(credentials);
+  const saved = await (
+    await handleProvidersRequest(
+      ctx,
+      providersPost({
+        name: '我的中转',
+        baseUrl: 'https://relay.example/v1',
+        protocol: 'openai-responses',
+        models: 'relay-a',
+        key: 'sk-provider-123456',
+      }),
+    )
+  ).json();
+  const providerId = saved.providers[0].id;
+
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const response = await handleChatRequest(
+      ctx,
+      chatPost(
+        validChatPayload({
+          providerId,
+          model: 'relay-a',
+          thinking: false,
+          search: false,
+        }),
+      ),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(captured.url, 'https://relay.example/v1/responses');
+    assert.equal(captured.init.headers.authorization, 'Bearer sk-provider-123456');
+    const body = JSON.parse(captured.init.body);
+    assert.equal(body.model, 'relay-a');
+    assert.equal(Array.isArray(body.input), true);
+
+    const unknown = await handleChatRequest(
+      ctx,
+      chatPost(validChatPayload({ providerId: 'p-unknown', model: 'relay-a' })),
+    );
+    assert.equal(unknown.status, 400);
+    assert.equal((await unknown.json()).error, 'unknown-provider');
   } finally {
     globalThis.fetch = original;
   }

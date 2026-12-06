@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V2.8.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V2.9.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -36,9 +36,10 @@
 
 - 请求由 Host 半代理，Key 只在主进程解析，浏览器拿不到明文；请求固定一句 system、`safety_check: high`，不携带任何 agent 提示词或工具，因此首字速度与网页版同一量级（实测 0.4–0.7 秒）。
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
-- **自定义服务地址**：设置里的「服务地址」可以切到自定义，填 Base URL、协议（OpenAI 兼容 `/chat/completions`、OpenAI Responses `/v1/responses`、Anthropic 兼容 `/v1/messages`）、当前模型和可选模型列表；OpenAI 两种协议的 SSE 都由 Host 重写成同一套事件，面板行为不变。
-- 自定义地址**不会使用** Harness 的 `DEEPSEEK_API_KEY`，必须先在面板设置里保存插件自己的 Key；自定义请求不带官方扩展（`safety_check`、服务端标题、`latest_reminder`）。
-- 自定义模式保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions）、`reasoning.effort`（Responses）、`thinking`（Anthropic）；搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错，关掉开关即可。
+- **自定义供应商**：设置 → API 聊天 → 供应商，可添加任意服务（名称、Base URL、协议、模型列表、单独的 API Key），面板顶栏一键切换；DeepSeek 官方只是其中一个内置供应商。
+- 协议支持 OpenAI Chat Completions（`/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic（`/v1/messages`）；OpenAI 两种协议的 SSE 都由 Host 重写成同一套事件，面板行为不变。
+- 自定义供应商**不会使用** Harness 的 `DEEPSEEK_API_KEY`，必须在供应商表单里保存它自己的 Key；自定义请求不带官方扩展（`safety_check`、服务端标题、`latest_reminder`）。
+- 自定义供应商同样保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions）、`reasoning.effort`（Responses）、`thinking`（Anthropic）；搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错，关掉开关即可。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
 - 自定义 Key 留空即回退到 Harness 的 `DEEPSEEK_API_KEY`；设置里会显示当前用的是哪一份。

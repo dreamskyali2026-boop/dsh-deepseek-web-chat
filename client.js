@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.8.0';
+    const PLUGIN_VERSION = '2.9.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -95,6 +95,7 @@ window.__ModuleLoader__.load({
     const API_CHAT_ROUTE = 'api/deepseek-web-chat.chat';
     const API_MODELS_ROUTE = 'api/deepseek-web-chat.models';
     const API_KEY_ROUTE = 'api/deepseek-web-chat.key';
+    const API_PROVIDERS_ROUTE = 'api/deepseek-web-chat.providers';
     const API_MODELS = Object.freeze([
       Object.freeze({ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }),
       Object.freeze({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }),
@@ -135,6 +136,7 @@ window.__ModuleLoader__.load({
       apiBaseUrl: '',
       apiProtocol: 'openai',
       apiCustomModels: '',
+      apiProviderId: 'official',
     });
     let panelControl = null;
     let pendingQuick = false;
@@ -553,6 +555,10 @@ window.__ModuleLoader__.load({
           return Math.min(API_HISTORY_MAX, Math.max(1, Math.round(turns)));
         })(),
         apiAutoTitle: typeof raw.apiAutoTitle === 'boolean' ? raw.apiAutoTitle : DEFAULT_SETTINGS.apiAutoTitle,
+        apiProviderId:
+          typeof raw.apiProviderId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(raw.apiProviderId)
+            ? raw.apiProviderId
+            : DEFAULT_SETTINGS.apiProviderId,
       };
     }
 
@@ -2193,6 +2199,32 @@ window.__ModuleLoader__.load({
       'api.error.modelMissing': '还没有填写模型，请到 API 聊天设置里填写。',
       'api.error.endpointMissing': '还没有填写有效的服务地址（http/https），请到 API 聊天设置里填写。',
       'api.customNotice': '自定义服务地址：按所接服务的计费与额度规则。',
+      'settings.apiProvider': '供应商',
+      'settings.apiProviderHint': '官方或你添加的服务；切换后顶栏与模型列表一起变化。',
+      'settings.apiProvider.official': 'DeepSeek 官方',
+      'settings.apiProvider.officialHint': '官方地址使用 DeepSeek 的模型目录、深度思考与搜索扩展。',
+      'settings.apiProvider.add': '添加供应商',
+      'settings.apiProvider.edit': '编辑',
+      'settings.apiProvider.delete': '删除',
+      'settings.apiProvider.deleteConfirm': '删除这个供应商？已保存的 Key 也会删除。',
+      'settings.apiProvider.name': '名称',
+      'settings.apiProvider.models': '模型',
+      'settings.apiProvider.modelsHint': '逗号或换行分隔，例如 deepseek-chat, gpt-4o-mini。',
+      'settings.apiProvider.key': '供应商 API Key',
+      'settings.apiProvider.keyHint': '只保存在本机 Harness 凭据里，页面不会显示明文。',
+      'settings.apiProvider.keyKeep': '留空保留已保存的 Key',
+      'settings.apiProvider.keySet': '已保存',
+      'settings.apiProvider.keyMissing': '未保存',
+      'settings.apiProvider.keyScopeHint': '自定义供应商的 Key 在上面的供应商编辑里单独保存；官方走的 Key 在下面「API Key」里配置。',
+      'settings.apiProvider.save': '保存',
+      'settings.apiProvider.cancel': '取消',
+      'settings.apiProvider.failed': '保存失败：{message}',
+      'settings.apiProviderFailed': '保存失败：{message}',
+      'settings.apiProvider.migrated': '已把原来的自定义地址转成供应商，请确认并补填 Key。',
+      'api.providerLoading': '正在读取供应商…',
+      'api.error.providerKeyMissing': '这个供应商还没有保存 API Key，请到设置 → API 聊天 → 供应商里填写。',
+      'api.error.unknownProvider': '供应商不存在，可能已被删除，请重新选择。',
+      'api.providerNotice': '自定义供应商：计费与额度按该服务的规则。',
       'settings.apiKeyCustomRequired': '自定义地址需要插件自己的 Key（尚未保存）',
       'settings.apiKeyPlugin': '使用插件自己的 API Key（优先）',
       'settings.apiKeyShared': '使用 Harness 凭据（DEEPSEEK_API_KEY）',
@@ -2770,6 +2802,32 @@ window.__ModuleLoader__.load({
       'api.error.modelMissing': 'No model configured yet. Add one in the API chat settings.',
       'api.error.endpointMissing': 'No valid service URL (http/https) configured. Add one in the API chat settings.',
       'api.customNotice': 'Custom service: billing and quota follow the configured endpoint.',
+      'settings.apiProvider': 'Provider',
+      'settings.apiProviderHint': 'Official or a service you added; switching also changes the toolbar and model list.',
+      'settings.apiProvider.official': 'DeepSeek official',
+      'settings.apiProvider.officialHint': 'Official uses DeepSeek model discovery, DeepThink and search extensions.',
+      'settings.apiProvider.add': 'Add provider',
+      'settings.apiProvider.edit': 'Edit',
+      'settings.apiProvider.delete': 'Delete',
+      'settings.apiProvider.deleteConfirm': 'Delete this provider? Its saved key is removed too.',
+      'settings.apiProvider.name': 'Name',
+      'settings.apiProvider.models': 'Models',
+      'settings.apiProvider.modelsHint': 'Comma or newline separated, for example deepseek-chat, gpt-4o-mini.',
+      'settings.apiProvider.key': 'Provider API key',
+      'settings.apiProvider.keyHint': 'Stored only in the local Harness credential store; the page never shows it.',
+      'settings.apiProvider.keyKeep': 'Leave empty to keep the saved key',
+      'settings.apiProvider.keySet': 'Saved',
+      'settings.apiProvider.keyMissing': 'Not saved',
+      'settings.apiProvider.keyScopeHint': 'A custom provider key is saved in its editor above; the official key is configured under API key below.',
+      'settings.apiProvider.save': 'Save',
+      'settings.apiProvider.cancel': 'Cancel',
+      'settings.apiProvider.failed': 'Could not save: {message}',
+      'settings.apiProviderFailed': 'Could not save: {message}',
+      'settings.apiProvider.migrated': 'The previous custom endpoint became a provider; review it and add its key.',
+      'api.providerLoading': 'Loading providers…',
+      'api.error.providerKeyMissing': 'This provider has no API key yet. Add it in Settings → API chat → Provider.',
+      'api.error.unknownProvider': 'That provider no longer exists. Pick another one.',
+      'api.providerNotice': 'Custom provider: billing and quota follow that service.',
       'settings.apiKeyCustomRequired': 'A custom endpoint needs the plugin\'s own key (not saved yet)',
       'settings.apiKeyPlugin': 'Using the plugin\'s own API key (preferred)',
       'settings.apiKeyShared': 'Using the Harness credential (DEEPSEEK_API_KEY)',
@@ -4721,6 +4779,31 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-banner button:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
+.dsh-dsc-provider-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.dsh-dsc-provider-control .dsh-dsc-select {
+  max-width: 220px;
+}
+.dsh-dsc-provider-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+}
+.dsh-dsc-provider-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 .dsh-dsc-api-key-control {
   display: flex;
   align-items: center;
@@ -5404,6 +5487,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           return t('api.error.modelMissing');
         case 'endpoint-missing':
           return t('api.error.endpointMissing');
+        case 'unknown-provider':
+          return t('api.error.unknownProvider');
+        case 'providerKeyMissing':
+          return t('api.error.providerKeyMissing');
         default:
           return t('api.error.other', { message: message === '' ? code : message });
       }
@@ -5504,6 +5591,118 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       }
     }
 
+    /** Fetch the user-defined provider list from the Host. */
+    async function fetchApiProviders() {
+      if (typeof fetch !== 'function') return [];
+      try {
+        const response = await fetch(apiRouteUrl(API_PROVIDERS_ROUTE), { credentials: 'same-origin' });
+        if (!response.ok) return [];
+        const body = await response.json();
+        if (body === null || typeof body !== 'object' || body.ok !== true) return [];
+        return Array.isArray(body.providers)
+          ? body.providers.filter(
+              (row) =>
+                row !== null &&
+                typeof row === 'object' &&
+                typeof row.id === 'string' &&
+                typeof row.name === 'string',
+            )
+          : [];
+      } catch (error) {
+        return [];
+      }
+    }
+
+    /** Save or update one provider; the key only travels to the Host. */
+    async function saveApiProvider(payload) {
+      if (typeof fetch !== 'function') return { ok: false, error: 'network' };
+      try {
+        const response = await fetch(apiRouteUrl(API_PROVIDERS_ROUTE), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'save', ...payload }),
+          credentials: 'same-origin',
+        });
+        const body = await response.json().catch(() => null);
+        if (response.ok && body !== null && typeof body === 'object' && body.ok === true) {
+          return { ok: true, providers: Array.isArray(body.providers) ? body.providers : [] };
+        }
+        return {
+          ok: false,
+          error: body !== null && typeof body === 'object' && typeof body.error === 'string' ? body.error : 'failed',
+        };
+      } catch (error) {
+        return { ok: false, error: 'network' };
+      }
+    }
+
+    async function deleteApiProvider(id) {
+      if (typeof fetch !== 'function') return { ok: false, error: 'network' };
+      try {
+        const response = await fetch(apiRouteUrl(API_PROVIDERS_ROUTE), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action: 'delete', id }),
+          credentials: 'same-origin',
+        });
+        const body = await response.json().catch(() => null);
+        if (response.ok && body !== null && typeof body === 'object' && body.ok === true) {
+          return { ok: true, providers: Array.isArray(body.providers) ? body.providers : [] };
+        }
+        return { ok: false, error: 'failed' };
+      } catch (error) {
+        return { ok: false, error: 'network' };
+      }
+    }
+
+    /** @returns a short host label for a base URL. */
+    function apiHostLabel(url) {
+      try {
+        return new URL(url).host || 'API';
+      } catch (error) {
+        return 'API';
+      }
+    }
+
+    /**
+     * Move the pre-provider custom endpoint settings into a real provider once.
+     * @param settings - the current settings snapshot.
+     * @returns `{ providers, id }`, or null when there is nothing to migrate.
+     */
+    async function migrateLegacyProvider(settings) {
+      if (settings === null || typeof settings !== 'object') return null;
+      if (settings.apiEndpoint !== 'custom' || !/^https?:\/\/\S+$/i.test(settings.apiBaseUrl)) return null;
+      const models = [settings.apiModel, ...apiCustomModelList(settings)]
+        .map((id) => normalizeCustomModelId(id))
+        .filter((id) => id !== '');
+      const result = await saveApiProvider({
+        name: apiHostLabel(settings.apiBaseUrl).slice(0, 40),
+        baseUrl: settings.apiBaseUrl,
+        protocol: settings.apiProtocol === 'anthropic' ? 'anthropic' : settings.apiProtocol === 'openai-responses' ? 'openai-responses' : 'openai',
+        models: models.join(', '),
+        usePluginKey: true,
+      });
+      if (result.ok !== true || result.providers.length === 0) return null;
+      const created = result.providers[result.providers.length - 1];
+      return { providers: result.providers, id: created.id };
+    }
+
+    /** @returns the provider with this id, or null for the built-in route. */
+    function apiProviderById(providers, id) {
+      if (id === 'official') return { id: 'official', name: '', builtin: true, models: [] };
+      return (Array.isArray(providers) ? providers : []).find((provider) => provider.id === id) || null;
+    }
+
+    /** @returns the model ids a provider offers, in order. */
+    function apiProviderModels(provider, officialModels, fallback) {
+      if (provider === null || provider.builtin === true) {
+        const rows = Array.isArray(officialModels) ? officialModels : [];
+        return rows.length > 0 ? rows.map((model) => ({ id: model.id, name: model.name || model.id })) : API_MODELS.slice();
+      }
+      const rows = Array.isArray(provider.models) ? provider.models : [];
+      return rows.map((id) => ({ id, name: id }));
+    }
+
     /** Parse one SSE body into `{ event, data }` frames. */
     async function* readApiSse(body) {
       if (body === null || body === undefined || typeof body.getReader !== 'function') return;
@@ -5570,7 +5769,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** One panel-local chat surface backed by the official API. */
-    function ApiChat({ t, settings, updateSetting, keyRevision = 0 }) {
+    function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true }) {
       const [store, setStore] = React.useState(() => loadApiStore());
       const storeRef = React.useRef(store);
       const [draft, setDraft] = React.useState('');
@@ -5587,16 +5786,17 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const locale = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language) ? 'zh' : 'en';
 
       const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
-      const customEndpoint = settings.apiEndpoint === 'custom';
-      const modelOptions = customEndpoint
-        ? (() => {
-            const ids = apiCustomModelList(settings);
-            const current = normalizeCustomModelId(settings.apiModel);
-            if (current !== '' && !ids.includes(current)) ids.unshift(current);
-            if (ids.length === 0) ids.push('');
-            return ids.map((id) => ({ id, name: id === '' ? t('settings.apiModelListEmpty') : id }));
-          })()
-        : models;
+      const currentProvider = apiProviderById(providers, settings.apiProviderId);
+      const providerPending = settings.apiProviderId !== 'official' && currentProvider === null && providersReady !== true;
+      const providerUnknown = settings.apiProviderId !== 'official' && currentProvider === null && providersReady === true;
+      const effectiveProviderId = currentProvider === null ? 'official' : settings.apiProviderId;
+      const customEndpoint = currentProvider !== null && currentProvider.builtin !== true;
+      const modelOptions = apiProviderModels(currentProvider, models);
+      const selectedModel = modelOptions.some((model) => model.id === settings.apiModel)
+        ? settings.apiModel
+        : modelOptions.length > 0
+          ? modelOptions[0].id
+          : '';
 
       React.useEffect(() => {
         return () => {
@@ -5617,8 +5817,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       React.useEffect(() => {
         let cancelled = false;
         void (async () => {
-          const custom = settings.apiEndpoint === 'custom';
-          const [key, rows] = await Promise.all([fetchApiKeyState(), custom ? Promise.resolve([]) : fetchApiModels()]);
+          const official = settings.apiProviderId === 'official';
+          const [key, rows] = await Promise.all([
+            fetchApiKeyState(),
+            official ? fetchApiModels() : Promise.resolve([]),
+          ]);
           if (cancelled) return;
           setKeyState(key);
           if (rows.length > 0) {
@@ -5632,7 +5835,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         return () => {
           cancelled = true;
         };
-      }, [keyRevision, settings.apiEndpoint]);
+      }, [keyRevision, settings.apiProviderId]);
 
       React.useEffect(() => {
         const list = listRef.current;
@@ -5771,22 +5974,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           }
         };
 
-        const customEndpoint = settings.apiEndpoint === 'custom';
-        if (customEndpoint && !/^https?:\/\/\S+$/i.test(settings.apiBaseUrl)) {
-          finish('error', 'endpoint-missing', '');
-          return;
-        }
-        const effectiveModel = customEndpoint
-          ? normalizeCustomModelId(settings.apiModel) || apiCustomModelList(settings)[0] || ''
-          : settings.apiModel;
+        const effectiveModel = selectedModel;
         if (effectiveModel === '') {
           finish('error', 'model-missing', '');
           return;
         }
         const payload = {
+          providerId: effectiveProviderId,
           model: effectiveModel,
-          endpoint: customEndpoint ? 'custom' : 'official',
-          ...(customEndpoint ? { baseUrl: settings.apiBaseUrl, protocol: settings.apiProtocol } : {}),
           thinking: settings.apiThinking === true,
           search: settings.apiSearch === true,
           title: !customEndpoint && settings.apiAutoTitle === true && updatedSession.title === '',
@@ -5953,11 +6148,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const keyBanner =
         keyState !== null && keyState.supported === false
           ? t('settings.apiKeyUnsupported')
-          : keyState !== null && customEndpoint && keyState.pluginConfigured !== true
-            ? t('api.error.customKeyMissing')
-            : keyState !== null && keyState.configured === false
+          : customEndpoint && currentProvider !== null && currentProvider.keyConfigured !== true
+            ? t('api.error.providerKeyMissing')
+            : !customEndpoint && keyState !== null && keyState.configured === false
               ? t('api.error.keyMissing')
               : null;
+      const providerBanner = providerPending
+        ? t('api.providerLoading')
+        : providerUnknown
+          ? t('api.error.unknownProvider')
+          : null;
       const errorBanner = error !== null ? apiErrorLabel(t, error.code, error.message) : null;
 
       return h(
@@ -6000,9 +6200,19 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             'select',
             {
               className: 'dsh-dsc-api-select',
-              value: customEndpoint
-                ? normalizeCustomModelId(settings.apiModel) || apiCustomModelList(settings)[0] || ''
-                : settings.apiModel,
+              value: effectiveProviderId,
+              title: t('settings.apiProvider'),
+              'aria-label': t('settings.apiProvider'),
+              onChange: (event) => updateSetting('apiProviderId', event.target.value),
+            },
+            h('option', { value: 'official' }, t('settings.apiProvider.official')),
+            providers.map((provider) => h('option', { key: provider.id, value: provider.id }, provider.name)),
+          ),
+          h(
+            'select',
+            {
+              className: 'dsh-dsc-api-select',
+              value: selectedModel,
               title: t('settings.apiModel'),
               'aria-label': t('settings.apiModel'),
               onChange: (event) => updateSetting('apiModel', event.target.value),
@@ -6032,6 +6242,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             t('api.search'),
           ),
         ),
+        providerBanner !== null
+          ? h('div', { className: 'dsh-dsc-api-banner' }, h('span', null, providerBanner))
+          : null,
         keyBanner !== null
           ? h(
               'div',
@@ -6060,7 +6273,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 'div',
                 { className: 'dsh-dsc-api-empty' },
                 h('div', null, t('api.empty')),
-                h('div', { className: 'dsh-dsc-api-meta' }, t(customEndpoint ? 'api.customNotice' : 'api.costNotice')),
+                h('div', { className: 'dsh-dsc-api-meta' }, t(customEndpoint ? 'api.providerNotice' : 'api.costNotice')),
               )
             : messages.map((message) => {
                 if (message.role === 'user') {
@@ -6134,7 +6347,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 {
                   type: 'button',
                   className: 'dsh-dsc-api-send',
-                  disabled: draft.trim() === '',
+                  disabled: draft.trim() === '' || selectedModel === '' || providerPending || providerUnknown,
                   onClick: () => void send(draft, false),
                 },
                 t('api.send'),
@@ -8833,6 +9046,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [apiKeyBusy, setApiKeyBusy] = React.useState(false);
       const [apiKeyNotice, setApiKeyNotice] = React.useState('');
       const [apiKeyRevision, setApiKeyRevision] = React.useState(0);
+      const [apiProviders, setApiProviders] = React.useState([]);
+      const [apiProvidersReady, setApiProvidersReady] = React.useState(false);
+      const [providerForm, setProviderForm] = React.useState(null);
+      const [providerBusy, setProviderBusy] = React.useState(false);
+      const [providerNotice, setProviderNotice] = React.useState('');
       const dockDragRef = React.useRef(null);
       const hostRef = React.useRef(null);
       const panelRootRef = React.useRef(null);
@@ -9070,6 +9288,85 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         void fetchApiKeyState().then((state) => setApiKeyState(state));
       }, []);
 
+      const openProviderForm = (provider) => {
+        setProviderNotice('');
+        setProviderForm(
+          provider === null || provider === undefined
+            ? { id: '', name: '', baseUrl: '', protocol: 'openai', models: '', key: '' }
+            : {
+                id: provider.id,
+                name: provider.name,
+                baseUrl: provider.baseUrl,
+                protocol: provider.protocol,
+                models: Array.isArray(provider.models) ? provider.models.join(', ') : '',
+                key: '',
+              },
+        );
+      };
+
+      const closeProviderForm = () => {
+        setProviderForm(null);
+        setProviderNotice('');
+      };
+
+      const commitProvider = async () => {
+        if (providerForm === null || providerBusy === true) return;
+        setProviderBusy(true);
+        setProviderNotice('');
+        const result = await saveApiProvider({
+          ...(providerForm.id === '' ? {} : { id: providerForm.id }),
+          name: providerForm.name,
+          baseUrl: providerForm.baseUrl,
+          protocol: providerForm.protocol,
+          models: providerForm.models,
+          ...(providerForm.key.trim() === '' ? {} : { key: providerForm.key.trim() }),
+        });
+        setProviderBusy(false);
+        if (result.ok !== true) {
+          setProviderNotice(t('settings.apiProviderFailed', { message: result.error }));
+          return;
+        }
+        setApiProviders(result.providers);
+        setProviderForm(null);
+        const created = result.providers.find((provider) => provider.id === providerForm.id);
+        const fallback = result.providers[result.providers.length - 1];
+        const chosen = created !== undefined ? created : fallback;
+        if (chosen !== undefined) updateSetting('apiProviderId', chosen.id);
+      };
+
+      const removeProvider = async () => {
+        if (providerForm === null || providerForm.id === '' || providerBusy === true) return;
+        setProviderBusy(true);
+        const result = await deleteApiProvider(providerForm.id);
+        setProviderBusy(false);
+        if (result.ok !== true) {
+          setProviderNotice(t('settings.apiProviderFailed', { message: result.error }));
+          return;
+        }
+        setApiProviders(result.providers);
+        setProviderForm(null);
+        if (settingsRef.current.apiProviderId === providerForm.id) {
+          updateSetting('apiProviderId', 'official');
+        }
+      };
+
+      const removeProviderById = async (id) => {
+        if (providerBusy === true || typeof id !== 'string' || id === '') return;
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' && !window.confirm(t('settings.apiProvider.deleteConfirm'))) {
+          return;
+        }
+        setProviderBusy(true);
+        const result = await deleteApiProvider(id);
+        setProviderBusy(false);
+        if (result.ok !== true) {
+          setProviderNotice(t('settings.apiProviderFailed', { message: result.error }));
+          return;
+        }
+        setApiProviders(result.providers);
+        setProviderForm(null);
+        if (settingsRef.current.apiProviderId === id) updateSetting('apiProviderId', 'official');
+      };
+
       const commitApiKey = async (mode) => {
         if (apiKeyBusy === true) return;
         const value = apiKeyDraft.trim();
@@ -9094,6 +9391,47 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         let cancelled = false;
         void fetchApiKeyState().then((state) => {
           if (!cancelled) setApiKeyState(state);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }, [settingsOpen, settings.chatSource]);
+
+      React.useEffect(() => {
+        if (settings.chatSource !== 'api') return undefined;
+        let cancelled = false;
+        void (async () => {
+          const rows = await fetchApiProviders();
+          if (cancelled) return;
+          if (rows.length === 0) {
+            const migrated = await migrateLegacyProvider(settingsRef.current);
+            if (!cancelled && migrated !== null) {
+              setApiProviders(migrated.providers);
+              setApiProvidersReady(true);
+              if (settingsRef.current.apiProviderId === 'official') {
+                updateSetting('apiProviderId', migrated.id);
+              }
+              return;
+            }
+          }
+          if (!cancelled) {
+            setApiProviders(rows);
+            setApiProvidersReady(true);
+          }
+        })();
+        return () => {
+          cancelled = true;
+        };
+      }, [settings.chatSource]);
+
+      React.useEffect(() => {
+        if (settingsOpen !== true || settings.chatSource !== 'api') return undefined;
+        let cancelled = false;
+        void fetchApiProviders().then((rows) => {
+          if (!cancelled) {
+            setApiProviders(rows);
+            setApiProvidersReady(true);
+          }
         });
         return () => {
           cancelled = true;
@@ -12257,6 +12595,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         }
       };
       const selectorStatusText = selectorStatusTextFor(selectorMeta.status);
+      const currentApiProvider = apiProviders.find((provider) => provider.id === settings.apiProviderId) || null;
       const settingsNode = settingsOpen
         ? h(
             'div',
@@ -12291,24 +12630,91 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                     React.Fragment,
                     null,
                     settingsRow(
-                      'settings.apiEndpoint',
-                      'settings.apiEndpointHint',
+                      'settings.apiProvider',
+                      'settings.apiProviderHint',
                       h(
-                        'select',
-                        {
-                          className: 'dsh-dsc-select',
-                          value: settings.apiEndpoint,
-                          onChange: (event) =>
-                            updateSetting('apiEndpoint', event.target.value === 'custom' ? 'custom' : 'official'),
-                        },
-                        h('option', { value: 'official' }, t('settings.apiEndpoint.official')),
-                        h('option', { value: 'custom' }, t('settings.apiEndpoint.custom')),
+                        'div',
+                        { className: 'dsh-dsc-provider-control' },
+                        h(
+                          'select',
+                          {
+                            className: 'dsh-dsc-select',
+                            value: settings.apiProviderId,
+                            onChange: (event) => updateSetting('apiProviderId', event.target.value),
+                          },
+                          h('option', { value: 'official' }, t('settings.apiProvider.official')),
+                          apiProviders.map((provider) =>
+                            h('option', { key: provider.id, value: provider.id }, provider.name),
+                          ),
+                        ),
+                        h(
+                          'button',
+                          { type: 'button', className: 'dsh-dsc-button', onClick: () => openProviderForm(null) },
+                          t('settings.apiProvider.add'),
+                        ),
+                        currentApiProvider !== null
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-dsc-button',
+                                onClick: () => openProviderForm(currentApiProvider),
+                              },
+                              t('settings.apiProvider.edit'),
+                            )
+                          : null,
+                        currentApiProvider !== null
+                          ? h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-dsc-button',
+                                disabled: providerBusy === true,
+                                onClick: () => void removeProviderById(currentApiProvider.id),
+                              },
+                              t('settings.apiProvider.delete'),
+                            )
+                          : null,
                       ),
                     ),
-                    settings.apiEndpoint === 'custom'
+                    currentApiProvider !== null
                       ? h(
-                          React.Fragment,
-                          null,
+                          'p',
+                          { className: 'dsh-dsc-text' },
+                          currentApiProvider.baseUrl +
+                            ' · ' +
+                            t('settings.apiProtocol.' + (currentApiProvider.protocol === 'anthropic' ? 'anthropic' : currentApiProvider.protocol === 'openai-responses' ? 'responses' : 'openai')) +
+                            ' · ' +
+                            (Array.isArray(currentApiProvider.models) && currentApiProvider.models.length > 0
+                              ? currentApiProvider.models.join(', ')
+                              : t('settings.apiModelListEmpty')) +
+                            ' · ' +
+                            t('settings.apiKey') +
+                            ': ' +
+                            (currentApiProvider.keyConfigured === true
+                              ? t('settings.apiProvider.keySet')
+                              : t('settings.apiProvider.keyMissing')),
+                        )
+                      : h('p', { className: 'dsh-dsc-text' }, t('settings.apiProvider.officialHint')),
+                    providerForm !== null
+                      ? h(
+                          'div',
+                          { className: 'dsh-dsc-provider-form' },
+                          settingsRow(
+                            'settings.apiProvider.name',
+                            null,
+                            h('input', {
+                              className: 'dsh-dsc-input',
+                              type: 'text',
+                              spellCheck: false,
+                              maxLength: 40,
+                              value: providerForm.name,
+                              onChange: (event) => {
+                                const value = event.target.value;
+                                setProviderForm((form) => (form === null ? form : { ...form, name: value }));
+                              },
+                            }),
+                          ),
                           settingsRow(
                             'settings.apiBaseUrl',
                             'settings.apiBaseUrlHint',
@@ -12316,14 +12722,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                               className: 'dsh-dsc-input',
                               type: 'url',
                               spellCheck: false,
-                              defaultValue: settings.apiBaseUrl,
+                              value: providerForm.baseUrl,
                               placeholder: t('settings.apiBaseUrlPlaceholder'),
-                              onBlur: (event) => {
-                                const value = String(event.target.value || '').trim();
-                                if (value === settings.apiBaseUrl) return;
-                                if (value === '' || /^https?:\/\/\S+$/i.test(value)) {
-                                  updateSetting('apiBaseUrl', value);
-                                }
+                              onChange: (event) => {
+                                const value = event.target.value;
+                                setProviderForm((form) => (form === null ? form : { ...form, baseUrl: value }));
                               },
                             }),
                           ),
@@ -12334,16 +12737,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                               'select',
                               {
                                 className: 'dsh-dsc-select',
-                                value: settings.apiProtocol,
-                                onChange: (event) =>
-                                  updateSetting(
-                                    'apiProtocol',
-                                    event.target.value === 'anthropic'
-                                      ? 'anthropic'
-                                      : event.target.value === 'openai-responses'
-                                        ? 'openai-responses'
-                                        : 'openai',
-                                  ),
+                                value: providerForm.protocol,
+                                onChange: (event) => {
+                                  const value = event.target.value;
+                                  setProviderForm((form) => (form === null ? form : { ...form, protocol: value }));
+                                },
                               },
                               h('option', { value: 'openai' }, t('settings.apiProtocol.openai')),
                               h('option', { value: 'openai-responses' }, t('settings.apiProtocol.responses')),
@@ -12351,34 +12749,72 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                             ),
                           ),
                           settingsRow(
-                            'settings.apiModelCustom',
-                            'settings.apiModelCustomHint',
+                            'settings.apiProvider.models',
+                            'settings.apiProvider.modelsHint',
                             h('input', {
                               className: 'dsh-dsc-input',
                               type: 'text',
                               spellCheck: false,
-                              value: settings.apiModel,
-                              placeholder: 'deepseek-chat',
-                              onChange: (event) => updateSetting('apiModel', event.target.value),
-                            }),
-                          ),
-                          settingsRow(
-                            'settings.apiModelList',
-                            'settings.apiModelListHint',
-                            h('input', {
-                              className: 'dsh-dsc-input',
-                              type: 'text',
-                              spellCheck: false,
-                              defaultValue: settings.apiCustomModels,
+                              value: providerForm.models,
                               placeholder: t('settings.apiModelListPlaceholder'),
-                              onBlur: (event) => {
-                                const value = String(event.target.value || '').slice(0, 2000);
-                                if (value !== settings.apiCustomModels) updateSetting('apiCustomModels', value);
+                              onChange: (event) => {
+                                const value = event.target.value;
+                                setProviderForm((form) => (form === null ? form : { ...form, models: value }));
                               },
                             }),
                           ),
+                          settingsRow(
+                            'settings.apiProvider.key',
+                            'settings.apiProvider.keyHint',
+                            h('input', {
+                              className: 'dsh-dsc-input',
+                              type: 'password',
+                              autoComplete: 'off',
+                              spellCheck: false,
+                              value: providerForm.key,
+                              placeholder: providerForm.id === '' ? t('settings.apiKeyPlaceholder') : t('settings.apiProvider.keyKeep'),
+                              onChange: (event) => {
+                                const value = event.target.value;
+                                setProviderForm((form) => (form === null ? form : { ...form, key: value }));
+                              },
+                            }),
+                          ),
+                          h(
+                            'div',
+                            { className: 'dsh-dsc-provider-actions' },
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'dsh-dsc-button dsh-dsc-primary',
+                                disabled: providerBusy === true,
+                                onClick: () => void commitProvider(),
+                              },
+                              t('settings.apiProvider.save'),
+                            ),
+                            h(
+                              'button',
+                              { type: 'button', className: 'dsh-dsc-button', onClick: closeProviderForm },
+                              t('settings.apiProvider.cancel'),
+                            ),
+                            providerForm.id !== ''
+                              ? h(
+                                  'button',
+                                  {
+                                    type: 'button',
+                                    className: 'dsh-dsc-button',
+                                    disabled: providerBusy === true,
+                                    onClick: () => void removeProviderById(providerForm.id),
+                                  },
+                                  t('settings.apiProvider.delete'),
+                                )
+                              : null,
+                          ),
                         )
-                      : h(
+                      : null,
+                    providerNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, providerNotice),
+                    currentApiProvider === null
+                      ? h(
                           React.Fragment,
                           null,
                           settingsRow(
@@ -12395,10 +12831,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                             ),
                           ),
                           settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null),
-                        ),
+                        )
+                      : null,
                     settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
                     settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
-                    settings.apiEndpoint === 'custom'
+                    currentApiProvider !== null
                       ? h('p', { className: 'dsh-dsc-text' }, t('settings.apiCustomTogglesHint'))
                       : null,
                     settingsCheck('apiShowReasoning', 'settings.apiShowReasoning', null),
@@ -12420,26 +12857,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                         },
                       }),
                     ),
-                    h(
-                      'div',
-                      { className: 'dsh-dsc-form-row' },
-                      h(
-                        'div',
-                        { className: 'dsh-dsc-form-copy' },
-                        h('span', null, t('settings.apiKey')),
-                        h('small', null, apiKeySourceLabel(t, apiKeyState, settings.apiEndpoint === 'custom')),
-                      ),
-                      h(
-                        'div',
-                        { className: 'dsh-dsc-form-control' },
-                        h(
-                          'button',
-                          { type: 'button', className: 'dsh-dsc-button', onClick: refreshApiKey },
-                          t('settings.apiKeyRefresh'),
-                        ),
-                      ),
-                    ),
-                    apiKeyState === null || apiKeyState.supported !== false
+                    currentApiProvider === null
                       ? h(
                           React.Fragment,
                           null,
@@ -12449,61 +12867,86 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                             h(
                               'div',
                               { className: 'dsh-dsc-form-copy' },
-                              h('span', null, t('settings.apiKeyCustom')),
-                              h('small', null, t('settings.apiKeyCustomHint')),
+                              h('span', null, t('settings.apiKey')),
+                              h('small', null, apiKeySourceLabel(t, apiKeyState, false)),
                             ),
                             h(
                               'div',
-                              { className: 'dsh-dsc-form-control dsh-dsc-api-key-control' },
-                              h('input', {
-                                className: 'dsh-dsc-input',
-                                type: 'password',
-                                value: apiKeyDraft,
-                                placeholder: t('settings.apiKeyPlaceholder'),
-                                autoComplete: 'off',
-                                spellCheck: false,
-                                'aria-label': t('settings.apiKeyCustom'),
-                                onChange: (event) => {
-                                  setApiKeyDraft(event.target.value);
-                                  setApiKeyNotice('');
-                                },
-                                onKeyDown: (event) => {
-                                  if (event.key !== 'Enter') return;
-                                  event.preventDefault();
-                                  void commitApiKey('save');
-                                },
-                              }),
+                              { className: 'dsh-dsc-form-control' },
                               h(
                                 'button',
-                                {
-                                  type: 'button',
-                                  className: 'dsh-dsc-button',
-                                  disabled: apiKeyBusy === true || apiKeyDraft.trim() === '',
-                                  onClick: () => void commitApiKey('save'),
-                                },
-                                t('settings.apiKeySave'),
+                                { type: 'button', className: 'dsh-dsc-button', onClick: refreshApiKey },
+                                t('settings.apiKeyRefresh'),
                               ),
-                              apiKeyState !== null && apiKeyState.pluginConfigured === true
-                                ? h(
-                                    'button',
-                                    {
-                                      type: 'button',
-                                      className: 'dsh-dsc-button',
-                                      disabled: apiKeyBusy === true,
-                                      onClick: () => void commitApiKey('clear'),
-                                    },
-                                    t('settings.apiKeyClear'),
-                                  )
-                                : null,
                             ),
                           ),
-                          apiKeyNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, apiKeyNotice),
+                          apiKeyState === null || apiKeyState.supported !== false
+                            ? h(
+                                React.Fragment,
+                                null,
+                                h(
+                                  'div',
+                                  { className: 'dsh-dsc-form-row' },
+                                  h(
+                                    'div',
+                                    { className: 'dsh-dsc-form-copy' },
+                                    h('span', null, t('settings.apiKeyCustom')),
+                                    h('small', null, t('settings.apiKeyCustomHint')),
+                                  ),
+                                  h(
+                                    'div',
+                                    { className: 'dsh-dsc-form-control dsh-dsc-api-key-control' },
+                                    h('input', {
+                                      className: 'dsh-dsc-input',
+                                      type: 'password',
+                                      value: apiKeyDraft,
+                                      placeholder: t('settings.apiKeyPlaceholder'),
+                                      autoComplete: 'off',
+                                      spellCheck: false,
+                                      'aria-label': t('settings.apiKeyCustom'),
+                                      onChange: (event) => {
+                                        setApiKeyDraft(event.target.value);
+                                        setApiKeyNotice('');
+                                      },
+                                      onKeyDown: (event) => {
+                                        if (event.key !== 'Enter') return;
+                                        event.preventDefault();
+                                        void commitApiKey('save');
+                                      },
+                                    }),
+                                    h(
+                                      'button',
+                                      {
+                                        type: 'button',
+                                        className: 'dsh-dsc-button',
+                                        disabled: apiKeyBusy === true || apiKeyDraft.trim() === '',
+                                        onClick: () => void commitApiKey('save'),
+                                      },
+                                      t('settings.apiKeySave'),
+                                    ),
+                                    apiKeyState !== null && apiKeyState.pluginConfigured === true
+                                      ? h(
+                                          'button',
+                                          {
+                                            type: 'button',
+                                            className: 'dsh-dsc-button',
+                                            disabled: apiKeyBusy === true,
+                                            onClick: () => void commitApiKey('clear'),
+                                          },
+                                          t('settings.apiKeyClear'),
+                                        )
+                                      : null,
+                                  ),
+                                ),
+                                apiKeyNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, apiKeyNotice),
+                              )
+                            : null,
                         )
-                      : null,
+                      : h('p', { className: 'dsh-dsc-text' }, t('settings.apiProvider.keyScopeHint')),
                     h(
                       'p',
                       { className: 'dsh-dsc-text' },
-                      t(settings.apiEndpoint === 'custom' ? 'api.customNotice' : 'settings.apiCost'),
+                      t(currentApiProvider === null ? 'settings.apiCost' : 'api.providerNotice'),
                     ),
                   )
                 : null,
@@ -13523,7 +13966,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               className: 'dsh-dsc-host',
               style: apiMode ? { display: 'none' } : undefined,
             }),
-            apiMode ? h(ApiChat, { t, settings, updateSetting, keyRevision: apiKeyRevision }) : null,
+            apiMode ? h(ApiChat, { t, settings, updateSetting, keyRevision: apiKeyRevision, providers: apiProviders, providersReady: apiProvidersReady }) : null,
             apiMode ? null : overlay,
           ),
           toast !== null

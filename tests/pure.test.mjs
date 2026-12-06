@@ -1036,7 +1036,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.8.0');
+  assert.equal(parsed.version, '2.9.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2346,7 +2346,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.8.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '2.9.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3908,20 +3908,24 @@ test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
   try {
     const panel = ApiChat({
       t,
-      settings: normalizeSettings({
-        chatSource: 'api',
-        apiEndpoint: 'custom',
-        apiBaseUrl: 'https://relay.example/v1',
-        apiProtocol: 'openai',
-        apiModel: 'relay-model',
-        apiCustomModels: 'relay-model, other-model',
-      }),
+      settings: normalizeSettings({ chatSource: 'api', apiProviderId: 'p-test', apiModel: 'relay-model' }),
       updateSetting() {},
+      providers: [
+        {
+          id: 'p-test',
+          name: '我的中转',
+          baseUrl: 'https://relay.example/v1',
+          protocol: 'openai',
+          models: ['relay-model', 'other-model'],
+          keyConfigured: true,
+        },
+      ],
     });
     const flat = JSON.stringify(panel);
     assert.match(flat, /relay-model/);
+    assert.match(flat, /我的中转/);
     assert.match(flat, /api\.placeholder/);
-    assert.match(flat, /api\.customNotice/);
+    assert.match(flat, /api\.providerNotice/);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
     assert.match(flat, /dsh-dsc-api-toggle/);

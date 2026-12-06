@@ -28,6 +28,7 @@ const QUERY_TIMEOUT_MS = 8000;
 const CHAT_ROUTE_PATH = '/api/deepseek-web-chat.chat';
 const MODELS_ROUTE_PATH = '/api/deepseek-web-chat.models';
 const KEY_ROUTE_PATH = '/api/deepseek-web-chat.key';
+const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 /** Official API origin and the Anthropic-compatible Messages endpoint. */
 const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com';
 const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
@@ -36,6 +37,12 @@ const DEEPSEEK_MODELS_URL = DEEPSEEK_API_ORIGIN + '/models';
 const API_KEY_REF = 'DEEPSEEK_API_KEY';
 /** Plugin-owned key record; when present it overrides the shared reference. */
 const PLUGIN_KEY_RECORD = 'dsh-deepseek-web-chat/api-key';
+/** Record holding the user-defined provider list. */
+const PROVIDERS_RECORD = 'dsh-deepseek-web-chat/providers';
+/** Bounds for one provider list. */
+const MAX_PROVIDERS = 20;
+const MAX_PROVIDER_NAME_CHARS = 40;
+const MAX_PROVIDER_MODELS = 20;
 /** The official demo's one-line identity prompt; keeping it short is what makes API chat fast. */
 const API_SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。';
 /** Largest chat request accepted from the Client half. */
@@ -96,6 +103,16 @@ export function apply(ctx) {
         fetch: (request) => handleKeyRequest(ctx, request),
       }),
     'deepseek-web-chat: api key route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: PROVIDERS_ROUTE_PATH,
+        methods: ['GET', 'POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleProvidersRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api providers route',
   );
 }
 
@@ -374,6 +391,205 @@ function normalizeApiKeyValue(value) {
 }
 
 /**
+ * @param id - provider id.
+ * @returns the credential record key holding that provider's API key.
+ */
+function providerKeyRecord(id) {
+  return 'dsh-deepseek-web-chat/provider-' + id;
+}
+
+/**
+ * @param raw - one stored provider row.
+ * @returns a validated provider, or null.
+ */
+function sanitizeProviderRow(raw) {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const id = typeof raw.id === 'string' && /^p-[a-z0-9-]{3,36}$/.test(raw.id) ? raw.id : null;
+  if (id === null) return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, MAX_PROVIDER_NAME_CHARS) : '';
+  if (name === '') return null;
+  const baseUrl = normalizeCustomBaseUrl(raw.baseUrl);
+  if (baseUrl === null) return null;
+  const protocol =
+    raw.protocol === 'anthropic' ? 'anthropic' : raw.protocol === 'openai-responses' ? 'openai-responses' : 'openai';
+  return { id, name, baseUrl, protocol, models: normalizeProviderModels(raw.models) };
+}
+
+/**
+ * @param value - array or comma/newline separated model ids.
+ * @returns validated model ids.
+ */
+function normalizeProviderModels(value) {
+  const parts = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[,;\n]/) : [];
+  const models = [];
+  for (const part of parts) {
+    const id = typeof part === 'string' ? part.trim() : '';
+    if (id === '' || id.length > MAX_MODEL_CHARS) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(id)) continue;
+    if (!models.includes(id)) models.push(id);
+    if (models.length >= MAX_PROVIDER_MODELS) break;
+  }
+  return models;
+}
+
+/**
+ * Read the stored provider list.
+ * @param ctx - Host plugin context.
+ * @returns validated providers in stored order.
+ */
+async function readProviderList(ctx) {
+  const credentials = ctx.get('credentials');
+  if (credentials === undefined || credentials === null || typeof credentials.readRecord !== 'function') return [];
+  try {
+    const record = await credentials.readRecord(PROVIDERS_RECORD);
+    const payload = record !== null && typeof record === 'object' && record.kind === 'grant' ? record.payload : null;
+    const rows = payload !== null && typeof payload === 'object' && Array.isArray(payload.providers) ? payload.providers : [];
+    const list = [];
+    for (const row of rows) {
+      const provider = sanitizeProviderRow(row);
+      if (provider !== null) list.push(provider);
+      if (list.length >= MAX_PROVIDERS) break;
+    }
+    return list;
+  } catch (error) {
+    return [];
+  }
+}
+
+/**
+ * @param ctx - Host plugin context.
+ * @param id - provider id.
+ * @returns the provider, or null.
+ */
+async function readProviderById(ctx, id) {
+  const list = await readProviderList(ctx);
+  return list.find((provider) => provider.id === id) ?? null;
+}
+
+/**
+ * @param ctx - Host plugin context.
+ * @param id - provider id.
+ * @returns the provider's own key, or an empty string.
+ */
+async function readProviderKey(ctx, id) {
+  const credentials = ctx.get('credentials');
+  if (credentials === undefined || credentials === null || typeof credentials.readRecord !== 'function') return '';
+  try {
+    const record = await credentials.readRecord(providerKeyRecord(id));
+    return record !== null && typeof record === 'object' && record.kind === 'api-key' && typeof record.key === 'string'
+      ? record.key.trim()
+      : '';
+  } catch (error) {
+    return '';
+  }
+}
+
+/**
+ * Persist the provider list, keeping other records untouched.
+ * @param credentials - the credentials service.
+ * @param list - validated providers.
+ */
+async function writeProviderList(credentials, list) {
+  await credentials.modifyRecord(PROVIDERS_RECORD, async () => ({
+    kind: 'grant',
+    payload: { version: 1, providers: list },
+  }));
+}
+
+/**
+ * List or edit the user-defined providers. Keys are accepted on write and
+ * never returned.
+ * @param ctx - Host plugin context.
+ * @param request - GET or POST request from the Client half.
+ * @returns `{ ok, providers }` or a small JSON failure.
+ */
+async function handleProvidersRequest(ctx, request) {
+  const credentials = ctx.get('credentials');
+  if (
+    credentials === undefined ||
+    credentials === null ||
+    typeof credentials.readRecord !== 'function' ||
+    typeof credentials.modifyRecord !== 'function' ||
+    typeof credentials.deleteRecord !== 'function'
+  ) {
+    return failure(503, 'unsupported');
+  }
+  if (request.method === 'POST') {
+    const body = await readJsonBody(request);
+    if (body === null) return failure(400, 'invalid-request');
+    const action = typeof body.action === 'string' ? body.action : 'save';
+    let list = await readProviderList(ctx);
+    if (action === 'delete') {
+      const id = typeof body.id === 'string' ? body.id : '';
+      if (!list.some((provider) => provider.id === id)) return failure(400, 'unknown-provider');
+      list = list.filter((provider) => provider.id !== id);
+      try {
+        await writeProviderList(credentials, list);
+        await credentials.deleteRecord(providerKeyRecord(id));
+      } catch (error) {
+        return failure(503, 'unsupported');
+      }
+    } else if (action === 'save') {
+      const name = typeof body.name === 'string' ? body.name.trim().slice(0, MAX_PROVIDER_NAME_CHARS) : '';
+      if (name === '') return failure(400, 'invalid-provider');
+      const baseUrl = normalizeCustomBaseUrl(body.baseUrl);
+      if (baseUrl === null) return failure(400, 'invalid-provider');
+      const protocol =
+        body.protocol === 'anthropic' ? 'anthropic' : body.protocol === 'openai-responses' ? 'openai-responses' : 'openai';
+      const models = normalizeProviderModels(body.models);
+      const requestedId = typeof body.id === 'string' && body.id !== '' ? body.id : '';
+      let id = requestedId;
+      if (id === '') {
+        id = 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      } else if (!/^p-[a-z0-9-]{3,36}$/.test(id)) {
+        return failure(400, 'invalid-provider');
+      }
+      const row = { id, name, baseUrl, protocol, models };
+      const index = list.findIndex((provider) => provider.id === id);
+      if (index === -1) {
+        if (list.length >= MAX_PROVIDERS) return failure(400, 'provider-limit');
+        list = [...list, row];
+      } else {
+        list = list.map((provider) => (provider.id === id ? row : provider));
+      }
+      let key = null;
+      if (typeof body.key === 'string' && body.key.trim() !== '') {
+        key = normalizeApiKeyValue(body.key);
+        if (key === '') return failure(400, 'invalid-key');
+      } else if (body.usePluginKey === true) {
+        const pluginKey = await readPluginKey(credentials);
+        if (pluginKey !== '') key = pluginKey;
+      }
+      try {
+        await writeProviderList(credentials, list);
+        if (key !== null) {
+          await credentials.modifyRecord(providerKeyRecord(id), async () => ({ kind: 'api-key', key }));
+        } else if (body.clearKey === true) {
+          await credentials.deleteRecord(providerKeyRecord(id));
+        }
+      } catch (error) {
+        return failure(503, 'unsupported');
+      }
+    } else {
+      return failure(400, 'invalid-request');
+    }
+  }
+  const list = await readProviderList(ctx);
+  const providers = [];
+  for (const provider of list) {
+    providers.push({
+      id: provider.id,
+      name: provider.name,
+      baseUrl: provider.baseUrl,
+      protocol: provider.protocol,
+      models: provider.models,
+      keyConfigured: (await readProviderKey(ctx, provider.id)) !== '',
+    });
+  }
+  return Response.json({ ok: true, providers }, { headers: { 'cache-control': 'no-store' } });
+}
+
+/**
  * Proxy one streamed Messages request to the official API.
  * The browser owns the conversation state; this half owns the key and the wire.
  * @param ctx - Host plugin context.
@@ -387,18 +603,32 @@ async function handleChatRequest(ctx, request) {
   const payload = normalizeChatPayload(raw);
   if (payload === null) return failure(400, 'invalid-request');
 
-  const key = await resolveApiKey(ctx, { custom: payload.endpoint === 'custom' });
-  if (key.unsupported === true) return failure(503, 'unsupported');
-  if (key.missing === true) {
-    return failure(401, 'key-missing', key.custom === true ? 'custom endpoint requires the plugin API key' : '');
+  let provider = null;
+  let keyValue = '';
+  if (payload.providerId === 'official') {
+    const key = await resolveApiKey(ctx);
+    if (key.unsupported === true) return failure(503, 'unsupported');
+    if (key.missing === true) return failure(401, 'key-missing');
+    keyValue = key.value;
+  } else if (payload.providerId === '__legacy') {
+    provider = { id: 'legacy', baseUrl: payload.baseUrl, protocol: payload.protocol };
+    const key = await resolveApiKey(ctx, { custom: true });
+    if (key.unsupported === true) return failure(503, 'unsupported');
+    if (key.missing === true) return failure(401, 'key-missing', 'custom endpoint requires the plugin API key');
+    keyValue = key.value;
+  } else {
+    provider = await readProviderById(ctx, payload.providerId);
+    if (provider === null) return failure(400, 'unknown-provider');
+    keyValue = await readProviderKey(ctx, provider.id);
+    if (keyValue === '') return failure(401, 'key-missing', 'provider requires its own API key');
   }
 
-  const spec = buildUpstreamRequest(payload);
+  const spec = buildUpstreamRequest(payload, provider);
   const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
   if (spec.protocol === 'openai' || spec.protocol === 'openai-responses') {
-    headers.authorization = 'Bearer ' + key.value;
+    headers.authorization = 'Bearer ' + keyValue;
   } else {
-    headers['x-api-key'] = key.value;
+    headers['x-api-key'] = keyValue;
     headers['anthropic-version'] = '2023-06-01';
   }
 
@@ -594,10 +824,16 @@ function normalizeChatPayload(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const model = typeof raw.model === 'string' ? raw.model.trim() : '';
   if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) return null;
-  const endpoint = raw.endpoint === 'custom' ? 'custom' : 'official';
+  const legacy = typeof raw.providerId !== 'string' && raw.endpoint === 'custom';
+  const providerId =
+    typeof raw.providerId === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(raw.providerId)
+      ? raw.providerId
+      : legacy
+        ? '__legacy'
+        : 'official';
   let baseUrl = null;
   let protocol = null;
-  if (endpoint === 'custom') {
+  if (providerId === '__legacy') {
     baseUrl = normalizeCustomBaseUrl(raw.baseUrl);
     if (baseUrl === null) return null;
     protocol =
@@ -615,14 +851,14 @@ function normalizeChatPayload(raw) {
   }
   const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
   return {
-    endpoint,
+    providerId,
     baseUrl,
     protocol,
     model,
     messages,
     thinking: raw.thinking === true,
     search: raw.search === true,
-    title: endpoint === 'official' && raw.title === true,
+    title: providerId === 'official' && raw.title === true,
     maxTokens: maxTokens !== null && maxTokens >= 256 && maxTokens <= 64000 ? maxTokens : null,
   };
 }
@@ -754,16 +990,25 @@ function buildUpstreamBody(payload) {
  * @param payload - normalized chat envelope.
  * @returns `{ url, protocol, body }`.
  */
-function buildUpstreamRequest(payload) {
-  if (payload.endpoint === 'custom') {
+function buildUpstreamRequest(payload, provider) {
+  const resolved =
+    provider !== null && provider !== undefined
+      ? provider
+      : payload.providerId === '__legacy'
+        ? { baseUrl: payload.baseUrl, protocol: payload.protocol }
+        : null;
+  const custom = resolved !== null;
+  if (custom) {
+    const protocol = resolved.protocol;
+    const baseUrl = resolved.baseUrl;
     const messages = payload.messages.filter((message) => message.role !== 'latest_reminder');
     let body;
-    if (payload.protocol === 'openai') {
+    if (protocol === 'openai') {
       body = { model: payload.model, messages: toOpenAiMessages(messages), stream: true };
       if (payload.thinking === true) body.reasoning_effort = 'high';
       if (payload.search === true) body.web_search_options = {};
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
-    } else if (payload.protocol === 'openai-responses') {
+    } else if (protocol === 'openai-responses') {
       body = { model: payload.model, input: toOpenAiMessages(messages), stream: true };
       if (payload.thinking === true) body.reasoning = { effort: 'high' };
       if (payload.search === true) body.tools = [{ type: 'web_search' }];
@@ -774,7 +1019,7 @@ function buildUpstreamRequest(payload) {
       if (payload.search === true) body.tools = [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }];
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     }
-    return { url: customMessagesUrl(payload.baseUrl, payload.protocol), protocol: payload.protocol, body };
+    return { url: customMessagesUrl(baseUrl, protocol), protocol, body };
   }
   return { url: DEEPSEEK_MESSAGES_URL, protocol: 'anthropic', body: buildUpstreamBody(payload) };
 }
@@ -1208,6 +1453,10 @@ export const __test = {
   resolveApiKey,
   normalizeApiKeyValue,
   describeKeyState,
+  normalizeProviderModels,
+  sanitizeProviderRow,
+  handleProvidersRequest,
+  PROVIDERS_ROUTE_PATH,
   PLUGIN_KEY_RECORD,
   normalizeCustomBaseUrl,
   customMessagesUrl,
