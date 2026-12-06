@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.9.0';
+    const PLUGIN_VERSION = '2.9.1';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2156,11 +2156,11 @@ window.__ModuleLoader__.load({
       'settings.bossKey': '启用防投屏快捷键',
       'settings.bossKeyHint': 'Ctrl/⌘+Shift+H 把整个窗口换成构建日志画面，再按一次或按 Esc 返回。',
       'settings.api': 'API 聊天',
-      'settings.apiHint': 'API 模式直接调用 DeepSeek 官方接口，不消耗网页额度，按 token 计费。',
+      'settings.apiHint': 'API 模式使用下面选中的供应商，不消耗网页额度，按该供应商的规则计费。',
       'settings.chatSource': '聊天来源',
-      'settings.chatSourceHint': '网页模式加载 chat.deepseek.com；切换不会关闭网页，切回来无需重新登录。',
-      'settings.chatSourceWeb': '网页版',
-      'settings.chatSourceApi': 'API（DeepSeek 官方）',
+      'settings.chatSourceHint': '网页版加载 chat.deepseek.com；API 聊天用下面的供应商。切换不会关闭网页，切回来无需重新登录。',
+      'settings.chatSourceWeb': '网页版（chat.deepseek.com）',
+      'settings.chatSourceApi': 'API 聊天',
       'settings.apiModel': '模型',
       'settings.apiThinking': '深度思考（DeepThink）',
       'settings.apiThinkingHint': '开启后先思考再回答，速度稍慢；与网页版开关一致。',
@@ -2199,8 +2199,8 @@ window.__ModuleLoader__.load({
       'api.error.modelMissing': '还没有填写模型，请到 API 聊天设置里填写。',
       'api.error.endpointMissing': '还没有填写有效的服务地址（http/https），请到 API 聊天设置里填写。',
       'api.customNotice': '自定义服务地址：按所接服务的计费与额度规则。',
-      'settings.apiProvider': '供应商',
-      'settings.apiProviderHint': '官方或你添加的服务；切换后顶栏与模型列表一起变化。',
+      'settings.apiProvider': '供应商（API 服务）',
+      'settings.apiProviderHint': '选择这次 API 聊天使用的服务；DeepSeek 官方只是其中之一，可以添加自己的中转站或网关。',
       'settings.apiProvider.official': 'DeepSeek 官方',
       'settings.apiProvider.officialHint': '官方地址使用 DeepSeek 的模型目录、深度思考与搜索扩展。',
       'settings.apiProvider.add': '添加供应商',
@@ -2225,6 +2225,7 @@ window.__ModuleLoader__.load({
       'api.error.providerKeyMissing': '这个供应商还没有保存 API Key，请到设置 → API 聊天 → 供应商里填写。',
       'api.error.unknownProvider': '供应商不存在，可能已被删除，请重新选择。',
       'api.providerNotice': '自定义供应商：计费与额度按该服务的规则。',
+      'api.currentProvider': '当前：{name} · {protocol} · {model}',
       'settings.apiKeyCustomRequired': '自定义地址需要插件自己的 Key（尚未保存）',
       'settings.apiKeyPlugin': '使用插件自己的 API Key（优先）',
       'settings.apiKeyShared': '使用 Harness 凭据（DEEPSEEK_API_KEY）',
@@ -2752,12 +2753,12 @@ window.__ModuleLoader__.load({
         'Ctrl/⌘+Shift+H swaps the window for a build log; press it again or Esc to return.',
       'settings.api': 'API chat',
       'settings.apiHint':
-        'API mode calls the official DeepSeek API directly, outside the web quota, and bills per token.',
+        'API mode uses the provider selected below, outside the web quota, and bills by that provider.',
       'settings.chatSource': 'Chat source',
       'settings.chatSourceHint':
-        'Web keeps loading chat.deepseek.com. Switching does not close the page, so switching back needs no new sign-in.',
-      'settings.chatSourceWeb': 'Web',
-      'settings.chatSourceApi': 'API (DeepSeek official)',
+        'Web loads chat.deepseek.com; API chat uses the provider below. Switching does not close the page, so switching back needs no new sign-in.',
+      'settings.chatSourceWeb': 'Web (chat.deepseek.com)',
+      'settings.chatSourceApi': 'API chat',
       'settings.apiModel': 'Model',
       'settings.apiThinking': 'DeepThink',
       'settings.apiThinkingHint':
@@ -2802,8 +2803,8 @@ window.__ModuleLoader__.load({
       'api.error.modelMissing': 'No model configured yet. Add one in the API chat settings.',
       'api.error.endpointMissing': 'No valid service URL (http/https) configured. Add one in the API chat settings.',
       'api.customNotice': 'Custom service: billing and quota follow the configured endpoint.',
-      'settings.apiProvider': 'Provider',
-      'settings.apiProviderHint': 'Official or a service you added; switching also changes the toolbar and model list.',
+      'settings.apiProvider': 'Provider (API service)',
+      'settings.apiProviderHint': 'Choose the service this API chat uses; DeepSeek official is just one entry, and you can add your own relay or gateway.',
       'settings.apiProvider.official': 'DeepSeek official',
       'settings.apiProvider.officialHint': 'Official uses DeepSeek model discovery, DeepThink and search extensions.',
       'settings.apiProvider.add': 'Add provider',
@@ -2828,6 +2829,7 @@ window.__ModuleLoader__.load({
       'api.error.providerKeyMissing': 'This provider has no API key yet. Add it in Settings → API chat → Provider.',
       'api.error.unknownProvider': 'That provider no longer exists. Pick another one.',
       'api.providerNotice': 'Custom provider: billing and quota follow that service.',
+      'api.currentProvider': 'Using {name} · {protocol} · {model}',
       'settings.apiKeyCustomRequired': 'A custom endpoint needs the plugin\'s own key (not saved yet)',
       'settings.apiKeyPlugin': 'Using the plugin\'s own API key (preferred)',
       'settings.apiKeyShared': 'Using the Harness credential (DEEPSEEK_API_KEY)',
@@ -4779,6 +4781,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-banner button:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
+.dsh-dsc-api-status {
+  flex: none;
+  padding: 4px 12px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .dsh-dsc-provider-control {
   display: flex;
   align-items: center;
@@ -6242,6 +6254,24 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             t('api.search'),
           ),
         ),
+        customEndpoint
+          ? h(
+              'div',
+              { className: 'dsh-dsc-api-status' },
+              t('api.currentProvider', {
+                name: currentProvider.name,
+                protocol: t(
+                  'settings.apiProtocol.' +
+                    (currentProvider.protocol === 'anthropic'
+                      ? 'anthropic'
+                      : currentProvider.protocol === 'openai-responses'
+                        ? 'responses'
+                        : 'openai'),
+                ),
+                model: selectedModel === '' ? '-' : selectedModel,
+              }),
+            )
+          : null,
         providerBanner !== null
           ? h('div', { className: 'dsh-dsc-api-banner' }, h('span', null, providerBanner))
           : null,
