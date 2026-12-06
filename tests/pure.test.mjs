@@ -1040,7 +1040,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '3.1.0');
+  assert.equal(parsed.version, '3.1.1');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2350,7 +2350,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '3.1.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '3.1.1', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;

@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.1.0';
+    const PLUGIN_VERSION = '3.1.1';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2166,6 +2166,7 @@ window.__ModuleLoader__.load({
       'settings.apiThinkingHint': '开启后先思考再回答，速度稍慢；与网页版开关一致。',
       'settings.apiSearch': '智能搜索',
       'settings.apiSearchHint': '允许模型联网搜索并给出引用。',
+      'api.searchHintCustom': '联网搜索由供应商执行：服务端不支持时开关会被忽略；可尝试把协议改成 Anthropic 兼容。',
       'settings.apiShowReasoning': '显示思考过程',
       'settings.apiAutoTitle': '自动生成对话标题',
       'settings.apiHistoryTurns': '上下文轮数',
@@ -2783,6 +2784,7 @@ window.__ModuleLoader__.load({
         'Think before answering; a little slower. Mirrors the toggle on the web page.',
       'settings.apiSearch': 'Smart search',
       'settings.apiSearchHint': 'Let the model search the web and cite sources.',
+      'api.searchHintCustom': 'Web search runs on the provider: if the server does not support it the toggle is ignored; try the Anthropic-compatible protocol.',
       'settings.apiShowReasoning': 'Show the thinking process',
       'settings.apiAutoTitle': 'Auto-name chats',
       'settings.apiHistoryTurns': 'Context turns',
@@ -6869,7 +6871,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               type: 'button',
               className: 'dsh-dsc-api-pill' + (settings.apiSearch === true ? ' is-on' : ''),
               'aria-pressed': settings.apiSearch === true,
-              title: t('settings.apiSearchHint'),
+              title: t(customEndpoint ? 'api.searchHintCustom' : 'settings.apiSearchHint'),
               onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
             },
             t('api.search'),

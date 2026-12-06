@@ -1,6 +1,6 @@
 # API 聊天模式 · 需求对齐（以官方 chat-demo 为基准）
 
-> 第 11 版　·　2026-12-07　·　基线 V3.1.0　·　状态：P0 已交付（P1/P2 待排期）
+> 第 12 版　·　2026-12-07　·　基线 V3.1.1　·　状态：P0 已交付（P1/P2 待排期）
 > 参考实现：<https://github.com/deepseek-ai/chat-demo>（MIT，v0.1.4）
 > 在线 demo：<https://cdn.deepseek.com/chat-demo>
 > 关联：`待开发需求.md` §4「明确不做」第 85 / 88 条

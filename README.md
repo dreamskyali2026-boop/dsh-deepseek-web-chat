@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.1.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.1.1　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -41,6 +41,7 @@
 - **模型切换**：输入框右下角是模型按钮，弹出带搜索的分组列表（DeepSeek 官方 + 每个供应商），点一行同时切换供应商和模型，选中项带勾；设置里的「模型」沿用 DSH 的卡片式管理：官方与自定义供应商各一行、绿点表示 Key 已配置、虚线「+ 添加提供商」。
 - 协议支持 OpenAI Chat Completions（`/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic（`/v1/messages`）；OpenAI 两种协议的 SSE 都由 Host 重写成同一套事件，面板行为不变。
 - 自定义供应商**不会使用** Harness 的 `DEEPSEEK_API_KEY`，必须在供应商表单里保存它自己的 Key；自定义请求不带官方扩展（`safety_check`、服务端标题、`latest_reminder`）。
+- **联网搜索取决于供应商**：插件会按协议发送服务端搜索工具（OpenAI 兼容 `web_search_options`、Responses `tools.web_search`、Anthropic `deepseek_web_search`），但网关若不在该路由执行工具，就会静默忽略。CVTE 的 `token.cvte.com` 只有 Anthropic 兼容（`/v1/messages`）会真正执行搜索，OpenAI 兼容路由会丢弃 `tools`。
 - 自定义供应商同样保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions）、`reasoning.effort`（Responses）、`thinking`（Anthropic）；搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错，关掉开关即可。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
