@@ -1,6 +1,6 @@
 # API 聊天模式 · 需求对齐（以官方 chat-demo 为基准）
 
-> 第 4 版　·　2026-12-06　·　基线 V2.6.0　·　状态：P0 已交付（P1/P2 待排期）
+> 第 5 版　·　2026-12-06　·　基线 V2.7.0　·　状态：P0 已交付（P1/P2 待排期）
 > 参考实现：<https://github.com/deepseek-ai/chat-demo>（MIT，v0.1.4）
 > 在线 demo：<https://cdn.deepseek.com/chat-demo>
 > 关联：`待开发需求.md` §4「明确不做」第 85 / 88 条
@@ -207,7 +207,11 @@ Key 来源：Host 每次请求前 `ctx.get('credentials')` → `resolve('DEEPSEE
 | 字段 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
 | `chatSource` | `'web' \| 'api'` | `'web'` | 聊天来源；`api` 时面板切到本地会话界面 |
-| `apiModel` | `'deepseek-flash' \| 'deepseek-v4-pro'` | `'deepseek-flash'` | 选项来自 `GET /models`，回退内置两项 |
+| `apiModel` | string | `'deepseek-flash'` | 官方模式来自模型目录；自定义模式为手填模型 id |
+| `apiEndpoint` | `'official' \| 'custom'` | `'official'` | 官方地址或自定义服务地址 |
+| `apiBaseUrl` | string | `''` | 自定义 Base URL（http/https，≤500） |
+| `apiProtocol` | `'openai' \| 'anthropic'` | `'openai'` | 自定义端点的协议 |
+| `apiCustomModels` | string | `''` | 自定义模式的可选模型列表（逗号/换行分隔） |
 | `apiThinking` | boolean | `false` | 深度思考；对应 `thinking.type` |
 | `apiSearch` | boolean | `false` | 智能搜索；对应是否声明 `deepseek_web_search` |
 | `apiShowReasoning` | boolean | `true` | 是否展开思考内容（不影响请求） |
@@ -289,7 +293,7 @@ SSE 解析（多行 data、ping、error 帧、无 `[DONE]`）、事件合并（t
 ## 14. 决策记录
 
 - 结论：按方案 B 落地 P0；Host 直连官方 Messages 协议，Key 复用 `DEEPSEEK_API_KEY`，默认 `chatSource = web`，设置里手动切换。
-- 目标版本：V2.5.0（2026-12-06）；V2.6.0 追加插件自己的 API Key（`dsh-deepseek-web-chat/api-key` 记录，优先于 `DEEPSEEK_API_KEY`，设置页可保存/清除）。
+- 目标版本：V2.5.0（2026-12-06）；V2.6.0 追加插件自己的 API Key（`dsh-deepseek-web-chat/api-key` 记录，优先于 `DEEPSEEK_API_KEY`，设置页可保存/清除）；V2.7.0 追加自定义服务地址（Base URL、OpenAI/Anthropic 协议、自定义模型），自定义端点只使用插件 Key，并由 Host 把 OpenAI SSE 重写为同一套事件。
 - 已交付：`/api/deepseek-web-chat.chat|models|key` 三条路由；API 会话界面、流式、停止/重试、DeepThink/搜索、模型选择、自动标题、错误映射、本地会话；纯文本 + 代码块渲染。
 - 待排期：A1 接力/复核接回、A2 搜索来源与引用、A3 附件、A4 续写/导出、A5 费用、A6 富文本（见 `待开发需求.md` §4.5）。
 - 反路标修订：第 88 条已收窄为「不做通用多模型聊天客户端，仅保留 DeepSeek 官方 API 的 API 聊天模式」。

@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V2.6.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V2.7.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -36,6 +36,8 @@
 
 - 请求由 Host 半代理，Key 只在主进程解析，浏览器拿不到明文；请求固定一句 system、`safety_check: high`，不携带任何 agent 提示词或工具，因此首字速度与网页版同一量级（实测 0.4–0.7 秒）。
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
+- **自定义服务地址**：设置里的「服务地址」可以切到自定义，填 Base URL、协议（OpenAI 兼容 `/chat/completions` 或 Anthropic 兼容 `/v1/messages`）、当前模型和可选模型列表；OpenAI 兼容的 SSE 由 Host 重写成同一套事件，面板行为不变。
+- 自定义地址**不会使用** Harness 的 `DEEPSEEK_API_KEY`，必须先在面板设置里保存插件自己的 Key；自定义请求也不带官方扩展（`safety_check`、服务端搜索/读链接、服务端标题、`latest_reminder`）。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
 - 自定义 Key 留空即回退到 Harness 的 `DEEPSEEK_API_KEY`；设置里会显示当前用的是哪一份。
@@ -211,7 +213,7 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 
 - `package.json`：bundle 与客户端模块清单
 - `cordis.patch.yml`：向 profile 插入插件行
-- `index.js`：Host 半：`POST /api/deepseek-web-chat.message`（读取指定 assistant 消息的可见文本块）、`POST /api/deepseek-web-chat.chat`（API 聊天 SSE 代理）、`GET /api/deepseek-web-chat.models` / `.key`（模型目录与 Key 状态）
+- `index.js`：Host 半：`POST /api/deepseek-web-chat.message`（读取指定 assistant 消息的可见文本块）、`POST /api/deepseek-web-chat.chat`（API 聊天 SSE 代理，支持官方/自定义、OpenAI/Anthropic 两种协议）、`GET /api/deepseek-web-chat.models` / `GET+POST .key`（模型目录与 Key 状态/写入）
 - `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话）、版本与更新检查、通知、诊断
 - `tests/pure.test.mjs`：纯函数与渲染单测（接力范围、格式化、摘要、模板、hash、设置、历史、体检与打码、来源清洗、诊断、guest 探针、token 估算、复核提示词与队列、SemVer 与更新检查、Quick Ask 几何与提问条、新对话填入重试、桌宠等级/连续天数/成就、防投屏日志）
 - `LICENSE`：MIT 许可证

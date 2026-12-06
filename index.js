@@ -45,7 +45,9 @@ const MAX_CHAT_CHARS = 400000;
 /** Largest message count in one chat request. */
 const MAX_CHAT_MESSAGES = 200;
 /** Longest model id accepted from the Client half. */
-const MAX_MODEL_CHARS = 40;
+const MAX_MODEL_CHARS = 80;
+/** Longest custom service base URL accepted from the Client half. */
+const MAX_CUSTOM_BASE_URL_CHARS = 500;
 
 /** Hard dependency: without the browser carrier there is no route to answer. */
 export const inject = ['connection'];
@@ -323,11 +325,14 @@ function failure(status, error, message) {
  * @param ctx - Host plugin context.
  * @returns `{ value }`, `{ missing: true }` or `{ unsupported: true }`.
  */
-async function resolveApiKey(ctx) {
+async function resolveApiKey(ctx, options) {
+  const custom = options === true || (options !== null && typeof options === 'object' && options.custom === true);
   const credentials = ctx.get('credentials');
   if (credentials === undefined || credentials === null) return { unsupported: true };
   const pluginKey = await readPluginKey(credentials);
   if (pluginKey !== '') return { value: pluginKey, source: 'plugin' };
+  // A custom endpoint must never receive the shared DeepSeek key.
+  if (custom) return { missing: true, custom: true };
   if (typeof credentials.resolve !== 'function') return { unsupported: true };
   try {
     const hit = await credentials.resolve(API_KEY_REF);
@@ -382,20 +387,27 @@ async function handleChatRequest(ctx, request) {
   const payload = normalizeChatPayload(raw);
   if (payload === null) return failure(400, 'invalid-request');
 
-  const key = await resolveApiKey(ctx);
+  const key = await resolveApiKey(ctx, { custom: payload.endpoint === 'custom' });
   if (key.unsupported === true) return failure(503, 'unsupported');
-  if (key.missing === true) return failure(401, 'key-missing');
+  if (key.missing === true) {
+    return failure(401, 'key-missing', key.custom === true ? 'custom endpoint requires the plugin API key' : '');
+  }
+
+  const spec = buildUpstreamRequest(payload);
+  const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
+  if (spec.protocol === 'openai') {
+    headers.authorization = 'Bearer ' + key.value;
+  } else {
+    headers['x-api-key'] = key.value;
+    headers['anthropic-version'] = '2023-06-01';
+  }
 
   let upstream;
   try {
-    upstream = await globalThis.fetch(DEEPSEEK_MESSAGES_URL, {
+    upstream = await globalThis.fetch(spec.url, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'text/event-stream',
-        'x-api-key': key.value,
-      },
-      body: JSON.stringify(buildUpstreamBody(payload)),
+      headers,
+      body: JSON.stringify(spec.body),
       redirect: 'error',
       signal: request.signal,
     });
@@ -412,7 +424,8 @@ async function handleChatRequest(ctx, request) {
   if (upstream.body === null || upstream.body === undefined || !contentType.includes('text/event-stream')) {
     return failure(502, 'protocol');
   }
-  return new Response(upstream.body, {
+  const stream = spec.protocol === 'openai' ? openAiToAnthropicStream(upstream.body) : upstream.body;
+  return new Response(stream, {
     status: 200,
     headers: {
       'content-type': 'text/event-stream; charset=utf-8',
@@ -575,7 +588,15 @@ async function readChatBody(request) {
 function normalizeChatPayload(raw) {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const model = typeof raw.model === 'string' ? raw.model.trim() : '';
-  if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(model)) return null;
+  if (model === '' || model.length > MAX_MODEL_CHARS || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) return null;
+  const endpoint = raw.endpoint === 'custom' ? 'custom' : 'official';
+  let baseUrl = null;
+  let protocol = null;
+  if (endpoint === 'custom') {
+    baseUrl = normalizeCustomBaseUrl(raw.baseUrl);
+    if (baseUrl === null) return null;
+    protocol = raw.protocol === 'anthropic' ? 'anthropic' : 'openai';
+  }
   if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_CHAT_MESSAGES) return null;
   const messages = [];
   let chars = 0;
@@ -587,14 +608,57 @@ function normalizeChatPayload(raw) {
     messages.push(message);
   }
   const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
+  const extended = endpoint === 'official';
   return {
+    endpoint,
+    baseUrl,
+    protocol,
     model,
     messages,
-    thinking: raw.thinking === true,
-    search: raw.search === true,
-    title: raw.title === true,
+    thinking: extended && raw.thinking === true,
+    search: extended && raw.search === true,
+    title: extended && raw.title === true,
     maxTokens: maxTokens !== null && maxTokens >= 256 && maxTokens <= 64000 ? maxTokens : null,
   };
+}
+
+/**
+ * Validate and normalize one user-supplied service base URL.
+ * @param value - candidate URL.
+ * @returns the origin plus path without a trailing slash, or null.
+ */
+function normalizeCustomBaseUrl(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (raw.length < 8 || raw.length > MAX_CUSTOM_BASE_URL_CHARS) return null;
+  if (/[\s\u0000-\u001f\u007f]/.test(raw)) return null;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch (error) {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username !== '' || url.password !== '') return null;
+  if (url.search !== '' || url.hash !== '') return null;
+  if (url.hostname === '') return null;
+  return (url.origin + url.pathname).replace(/\/+$/, '');
+}
+
+/**
+ * @param baseUrl - normalized custom base URL.
+ * @param protocol - 'openai' or 'anthropic'.
+ * @returns the exact messages endpoint.
+ */
+function customMessagesUrl(baseUrl, protocol) {
+  if (protocol === 'anthropic') {
+    if (/\/messages$/i.test(baseUrl)) return baseUrl;
+    if (/\/v1$/i.test(baseUrl)) return baseUrl + '/messages';
+    return baseUrl + '/v1/messages';
+  }
+  if (/\/chat\/completions$/i.test(baseUrl)) return baseUrl;
+  if (/\/v1$/i.test(baseUrl)) return baseUrl + '/chat/completions';
+  return baseUrl + '/v1/chat/completions';
 }
 
 /**
@@ -676,6 +740,194 @@ function buildUpstreamBody(payload) {
 }
 
 /**
+ * Build the exact upstream request for the selected endpoint.
+ * @param payload - normalized chat envelope.
+ * @returns `{ url, protocol, body }`.
+ */
+function buildUpstreamRequest(payload) {
+  if (payload.endpoint === 'custom') {
+    const messages = payload.messages.filter((message) => message.role !== 'latest_reminder');
+    const body =
+      payload.protocol === 'openai'
+        ? { model: payload.model, messages: toOpenAiMessages(messages), stream: true }
+        : { model: payload.model, messages, stream: true };
+    if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
+    return { url: customMessagesUrl(payload.baseUrl, payload.protocol), protocol: payload.protocol, body };
+  }
+  return { url: DEEPSEEK_MESSAGES_URL, protocol: 'anthropic', body: buildUpstreamBody(payload) };
+}
+
+/**
+ * @param messages - normalized text messages without reminders.
+ * @returns OpenAI chat message objects.
+ */
+function toOpenAiMessages(messages) {
+  return messages.map((message) => ({
+    role: message.role === 'assistant' ? 'assistant' : 'user',
+    content: typeof message.content === 'string' ? message.content : message.content.map((block) => block.text).join(''),
+  }));
+}
+
+/** @returns the Anthropic stop reason for one OpenAI finish reason. */
+function mapOpenAiStop(reason) {
+  if (reason === 'length') return 'max_tokens';
+  if (reason === 'tool_calls' || reason === 'function_call') return 'tool_use';
+  if (reason === 'content_filter') return 'refusal';
+  return 'end_turn';
+}
+
+/** @returns Anthropic-shaped usage from one OpenAI usage object. */
+function mapOpenAiUsage(usage) {
+  return {
+    input_tokens: Number.isFinite(usage.prompt_tokens) ? usage.prompt_tokens : 0,
+    output_tokens: Number.isFinite(usage.completion_tokens) ? usage.completion_tokens : 0,
+  };
+}
+
+/**
+ * Rewrite one OpenAI-compatible SSE stream into the Anthropic event shape the
+ * Client half already understands, so custom endpoints need no second parser.
+ * @param upstreamBody - OpenAI SSE body.
+ * @returns a fresh SSE stream.
+ */
+function openAiToAnthropicStream(upstreamBody) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  return new ReadableStream({
+    async start(controller) {
+      const send = (event, payload) => {
+        controller.enqueue(encoder.encode('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'));
+      };
+      let index = 0;
+      let textIndex = -1;
+      let thinkIndex = -1;
+      let started = false;
+      let finished = false;
+      let failed = false;
+      let stopReason = 'end_turn';
+      let usage = null;
+      const start = () => {
+        if (started) return;
+        started = true;
+        send('message_start', { type: 'message_start', message: { usage: {} } });
+      };
+      const openBlock = (kind) => {
+        start();
+        const blockIndex = index++;
+        send('content_block_start', {
+          type: 'content_block_start',
+          index: blockIndex,
+          content_block: kind === 'text' ? { type: 'text', text: '' } : { type: 'thinking', thinking: '' },
+        });
+        return blockIndex;
+      };
+      const ensureText = () => {
+        if (textIndex === -1) textIndex = openBlock('text');
+        return textIndex;
+      };
+      const ensureThink = () => {
+        if (thinkIndex === -1) thinkIndex = openBlock('thinking');
+        return thinkIndex;
+      };
+      const closeBlocks = () => {
+        if (thinkIndex !== -1) send('content_block_stop', { type: 'content_block_stop', index: thinkIndex });
+        if (textIndex !== -1) send('content_block_stop', { type: 'content_block_stop', index: textIndex });
+        thinkIndex = -1;
+        textIndex = -1;
+      };
+      const handle = (data) => {
+        if (data === '[DONE]') {
+          finished = true;
+          return;
+        }
+        let chunk;
+        try {
+          chunk = JSON.parse(data);
+        } catch (error) {
+          return;
+        }
+        if (chunk === null || typeof chunk !== 'object') return;
+        if (chunk.error !== null && typeof chunk.error === 'object') {
+          const message = typeof chunk.error.message === 'string' ? chunk.error.message : 'upstream error';
+          send('error', { type: 'error', error: { message: message.slice(0, 300) } });
+          failed = true;
+          return;
+        }
+        if (chunk.usage !== null && typeof chunk.usage === 'object') usage = chunk.usage;
+        const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
+        if (choice === null || choice === undefined) return;
+        const delta = choice.delta !== null && typeof choice.delta === 'object' ? choice.delta : {};
+        const reasoning =
+          typeof delta.reasoning_content === 'string'
+            ? delta.reasoning_content
+            : typeof delta.reasoning === 'string'
+              ? delta.reasoning
+              : '';
+        if (reasoning !== '') {
+          const thinkingIndex = ensureThink();
+          send('content_block_delta', {
+            type: 'content_block_delta',
+            index: thinkingIndex,
+            delta: { type: 'thinking_delta', thinking: reasoning },
+          });
+        }
+        if (typeof delta.content === 'string' && delta.content !== '') {
+          const blockIndex = ensureText();
+          send('content_block_delta', {
+            type: 'content_block_delta',
+            index: blockIndex,
+            delta: { type: 'text_delta', text: delta.content },
+          });
+        }
+        if (typeof choice.finish_reason === 'string' && choice.finish_reason !== '') {
+          stopReason = mapOpenAiStop(choice.finish_reason);
+        }
+      };
+      try {
+        const reader = upstreamBody.getReader();
+        let buffer = '';
+        outer: while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newline;
+          while ((newline = buffer.indexOf('\n')) >= 0) {
+            let line = buffer.slice(0, newline);
+            buffer = buffer.slice(newline + 1);
+            if (line.endsWith('\r')) line = line.slice(0, -1);
+            if (line === '' || !line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (data === '') continue;
+            handle(data);
+            if (finished || failed) break outer;
+          }
+        }
+        if (!failed) {
+          start();
+          closeBlocks();
+          const payload = { type: 'message_delta', delta: { stop_reason: stopReason } };
+          if (usage !== null) payload.usage = mapOpenAiUsage(usage);
+          send('message_delta', payload);
+          send('message_stop', { type: 'message_stop' });
+        }
+      } catch (error) {
+        try {
+          send('error', { type: 'error', error: { message: 'upstream stream failed' } });
+        } catch (cause) {
+          /* The client already closed the stream. */
+        }
+      } finally {
+        try {
+          controller.close();
+        } catch (cause) {
+          /* Already closed. */
+        }
+      }
+    },
+  });
+}
+
+/**
  * Map one upstream HTTP failure onto a stable Client-facing code.
  * @param status - upstream status.
  * @param text - upstream response text.
@@ -734,4 +986,9 @@ export const __test = {
   normalizeApiKeyValue,
   describeKeyState,
   PLUGIN_KEY_RECORD,
+  normalizeCustomBaseUrl,
+  customMessagesUrl,
+  buildUpstreamRequest,
+  openAiToAnthropicStream,
+  mapOpenAiStop,
 };

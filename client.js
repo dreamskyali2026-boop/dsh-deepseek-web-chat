@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.6.0';
+    const PLUGIN_VERSION = '2.7.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -105,6 +105,8 @@ window.__ModuleLoader__.load({
     const API_HISTORY_TURNS = 20;
     const API_HISTORY_MAX = 60;
     const API_RETRY_DELAY_MS = 900;
+    const API_CUSTOM_MODEL_LIMIT = 20;
+    const API_CUSTOM_MODEL_MAX = 80;
     const DEFAULT_SETTINGS = Object.freeze({
       defaultMode: 'all',
       defaultFormat: 'raw',
@@ -129,6 +131,10 @@ window.__ModuleLoader__.load({
       apiShowReasoning: true,
       apiHistoryTurns: API_HISTORY_TURNS,
       apiAutoTitle: true,
+      apiEndpoint: 'official',
+      apiBaseUrl: '',
+      apiProtocol: 'openai',
+      apiCustomModels: '',
     });
     let panelControl = null;
     let pendingQuick = false;
@@ -456,6 +462,30 @@ window.__ModuleLoader__.load({
       return saveReviewLog([row, ...loadReviewLog()]);
     }
 
+    function normalizeCustomModelId(value) {
+      const id = typeof value === 'string' ? value.trim() : '';
+      if (id === '' || id.length > API_CUSTOM_MODEL_MAX) return '';
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(id)) return '';
+      return id;
+    }
+
+    /** Parse the comma/newline separated custom model ids. */
+    function apiCustomModelList(value) {
+      const raw =
+        typeof value === 'string'
+          ? value
+          : value !== null && typeof value === 'object' && typeof value.apiCustomModels === 'string'
+            ? value.apiCustomModels
+            : '';
+      const ids = [];
+      for (const part of raw.split(/[,;\n]/)) {
+        const id = normalizeCustomModelId(part);
+        if (id !== '' && !ids.includes(id)) ids.push(id);
+        if (ids.length >= API_CUSTOM_MODEL_LIMIT) break;
+      }
+      return ids;
+    }
+
     function normalizeSettings(value) {
       const raw = value !== null && typeof value === 'object' ? value : {};
       const mode = HANDOFF_MODES.includes(raw.defaultMode) ? raw.defaultMode : DEFAULT_SETTINGS.defaultMode;
@@ -494,7 +524,20 @@ window.__ModuleLoader__.load({
           raw.petScope === 'panel' || raw.petScope === 'global' ? raw.petScope : DEFAULT_SETTINGS.petScope,
         bossKey: typeof raw.bossKey === 'boolean' ? raw.bossKey : DEFAULT_SETTINGS.bossKey,
         chatSource: raw.chatSource === 'api' ? 'api' : DEFAULT_SETTINGS.chatSource,
-        apiModel: API_MODELS.some((model) => model.id === raw.apiModel) ? raw.apiModel : DEFAULT_SETTINGS.apiModel,
+        apiEndpoint: raw.apiEndpoint === 'custom' ? 'custom' : DEFAULT_SETTINGS.apiEndpoint,
+        apiBaseUrl: (() => {
+          const url = typeof raw.apiBaseUrl === 'string' ? raw.apiBaseUrl.trim() : '';
+          if (url === '' || url.length > 500 || /[\s\u0000-\u001f\u007f]/.test(url)) return DEFAULT_SETTINGS.apiBaseUrl;
+          return url;
+        })(),
+        apiProtocol: raw.apiProtocol === 'anthropic' ? 'anthropic' : DEFAULT_SETTINGS.apiProtocol,
+        apiCustomModels: typeof raw.apiCustomModels === 'string' ? raw.apiCustomModels.slice(0, 2000) : DEFAULT_SETTINGS.apiCustomModels,
+        apiModel:
+          raw.apiEndpoint === 'custom'
+            ? normalizeCustomModelId(raw.apiModel) || apiCustomModelList(raw)[0] || ''
+            : API_MODELS.some((model) => model.id === raw.apiModel)
+              ? raw.apiModel
+              : DEFAULT_SETTINGS.apiModel,
         apiThinking: typeof raw.apiThinking === 'boolean' ? raw.apiThinking : DEFAULT_SETTINGS.apiThinking,
         apiSearch: typeof raw.apiSearch === 'boolean' ? raw.apiSearch : DEFAULT_SETTINGS.apiSearch,
         apiShowReasoning:
@@ -2121,6 +2164,28 @@ window.__ModuleLoader__.load({
       'settings.apiKeyMissing': '未配置。请到 设置 → 模型 → DeepSeek 卡片填写。',
       'settings.apiKeyUnsupported': 'Host 服务未加载或没有凭据服务，请重启 Harness 后重试。',
       'settings.apiKeyRefresh': '刷新状态',
+      'settings.apiEndpoint': '服务地址',
+      'settings.apiEndpointHint': '官方地址使用 DeepSeek API 与扩展能力；自定义地址可接中转站、公司网关或自建服务。',
+      'settings.apiEndpoint.official': 'DeepSeek 官方',
+      'settings.apiEndpoint.custom': '自定义',
+      'settings.apiBaseUrl': 'Base URL',
+      'settings.apiBaseUrlHint': '例如 https://relay.example/v1；协议与路径按下面的选择拼接，只允许 http(s)。',
+      'settings.apiBaseUrlPlaceholder': 'https://your-gateway/v1',
+      'settings.apiProtocol': '协议',
+      'settings.apiProtocolHint': '中转站通常用 OpenAI 兼容；自建 Anthropic 兼容服务选另一个。',
+      'settings.apiProtocol.openai': 'OpenAI 兼容（/chat/completions）',
+      'settings.apiProtocol.anthropic': 'Anthropic 兼容（/v1/messages）',
+      'settings.apiModelCustom': '当前模型',
+      'settings.apiModelCustomHint': '发给自定义服务的模型 id，例如 deepseek-chat 或 gpt-4o-mini。',
+      'settings.apiModelList': '可选模型列表',
+      'settings.apiModelListHint': '用逗号或换行分隔，供面板顶栏切换；留空则只用「当前模型」。',
+      'settings.apiModelListPlaceholder': 'deepseek-chat, deepseek-reasoner',
+      'settings.apiModelListEmpty': '请先在设置里填写模型',
+      'api.error.customKeyMissing': '自定义服务地址需要先保存插件自己的 API Key（不会使用 Harness 的 DeepSeek Key）。',
+      'api.error.modelMissing': '还没有填写模型，请到 API 聊天设置里填写。',
+      'api.error.endpointMissing': '还没有填写有效的服务地址（http/https），请到 API 聊天设置里填写。',
+      'api.customNotice': '自定义服务地址：按所接服务的计费与额度规则。',
+      'settings.apiKeyCustomRequired': '自定义地址需要插件自己的 Key（尚未保存）',
       'settings.apiKeyPlugin': '使用插件自己的 API Key（优先）',
       'settings.apiKeyShared': '使用 Harness 凭据（DEEPSEEK_API_KEY）',
       'settings.apiKeyCustom': '自定义 API Key',
@@ -2668,6 +2733,33 @@ window.__ModuleLoader__.load({
       'settings.apiKeyMissing': 'Not configured. Add it in Settings → Models → DeepSeek.',
       'settings.apiKeyUnsupported': 'The Host half is not loaded or has no credentials service. Restart Harness and try again.',
       'settings.apiKeyRefresh': 'Refresh status',
+      'settings.apiEndpoint': 'Service address',
+      'settings.apiEndpointHint':
+        'Official uses the DeepSeek API and its extensions; Custom can point at a relay, company gateway, or your own service.',
+      'settings.apiEndpoint.official': 'DeepSeek official',
+      'settings.apiEndpoint.custom': 'Custom',
+      'settings.apiBaseUrl': 'Base URL',
+      'settings.apiBaseUrlHint':
+        'For example https://relay.example/v1; the path is completed from the protocol below. http(s) only.',
+      'settings.apiBaseUrlPlaceholder': 'https://your-gateway/v1',
+      'settings.apiProtocol': 'Protocol',
+      'settings.apiProtocolHint':
+        'Relays usually speak OpenAI-compatible; pick the other one for an Anthropic-compatible service.',
+      'settings.apiProtocol.openai': 'OpenAI-compatible (/chat/completions)',
+      'settings.apiProtocol.anthropic': 'Anthropic-compatible (/v1/messages)',
+      'settings.apiModelCustom': 'Current model',
+      'settings.apiModelCustomHint': 'Model id sent to the custom service, such as deepseek-chat or gpt-4o-mini.',
+      'settings.apiModelList': 'Selectable models',
+      'settings.apiModelListHint':
+        'Comma or newline separated; they appear in the panel toolbar. Empty means the current model only.',
+      'settings.apiModelListPlaceholder': 'deepseek-chat, deepseek-reasoner',
+      'settings.apiModelListEmpty': 'Set a model in settings first',
+      'api.error.customKeyMissing':
+        'A custom service needs the plugin\'s own API key saved first; the Harness DeepSeek key is never sent to it.',
+      'api.error.modelMissing': 'No model configured yet. Add one in the API chat settings.',
+      'api.error.endpointMissing': 'No valid service URL (http/https) configured. Add one in the API chat settings.',
+      'api.customNotice': 'Custom service: billing and quota follow the configured endpoint.',
+      'settings.apiKeyCustomRequired': 'A custom endpoint needs the plugin\'s own key (not saved yet)',
       'settings.apiKeyPlugin': 'Using the plugin\'s own API key (preferred)',
       'settings.apiKeyShared': 'Using the Harness credential (DEEPSEEK_API_KEY)',
       'settings.apiKeyCustom': 'Custom API key',
@@ -5230,7 +5322,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           pendingUser = null;
         }
       }
-      messages.push({ role: 'latest_reminder', content: apiReminder(config.locale, config.now) });
+      if (config.reminder !== false) {
+        messages.push({ role: 'latest_reminder', content: apiReminder(config.locale, config.now) });
+      }
       for (const [user, reply] of pairs.slice(Math.max(0, pairs.length - turns))) {
         messages.push({ role: 'user', content: user.text });
         messages.push({ role: 'assistant', content: [{ type: 'text', text: apiReplyText(reply) }] });
@@ -5295,6 +5389,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         case 'unsupported':
         case 'host':
           return t('api.error.host');
+        case 'model-missing':
+          return t('api.error.modelMissing');
+        case 'endpoint-missing':
+          return t('api.error.endpointMissing');
         default:
           return t('api.error.other', { message: message === '' ? code : message });
       }
@@ -5371,9 +5469,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** Human label for the active key source. */
-    function apiKeySourceLabel(t, state) {
+    function apiKeySourceLabel(t, state, customEndpoint) {
       if (state === null || state === undefined) return '';
       if (state.supported === false) return t('settings.apiKeyUnsupported');
+      if (customEndpoint === true && state.pluginConfigured !== true) return t('settings.apiKeyCustomRequired');
       if (state.pluginConfigured === true) return t('settings.apiKeyPlugin');
       if (state.configured === true) return t('settings.apiKeyShared');
       return t('settings.apiKeyMissing');
@@ -5477,6 +5576,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const locale = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language) ? 'zh' : 'en';
 
       const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
+      const customEndpoint = settings.apiEndpoint === 'custom';
+      const modelOptions = customEndpoint
+        ? (() => {
+            const ids = apiCustomModelList(settings);
+            const current = normalizeCustomModelId(settings.apiModel);
+            if (current !== '' && !ids.includes(current)) ids.unshift(current);
+            if (ids.length === 0) ids.push('');
+            return ids.map((id) => ({ id, name: id === '' ? t('settings.apiModelListEmpty') : id }));
+          })()
+        : models;
 
       React.useEffect(() => {
         return () => {
@@ -5497,7 +5606,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       React.useEffect(() => {
         let cancelled = false;
         void (async () => {
-          const [key, rows] = await Promise.all([fetchApiKeyState(), fetchApiModels()]);
+          const custom = settings.apiEndpoint === 'custom';
+          const [key, rows] = await Promise.all([fetchApiKeyState(), custom ? Promise.resolve([]) : fetchApiModels()]);
           if (cancelled) return;
           setKeyState(key);
           if (rows.length > 0) {
@@ -5511,7 +5621,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         return () => {
           cancelled = true;
         };
-      }, [keyRevision]);
+      }, [keyRevision, settings.apiEndpoint]);
 
       React.useEffect(() => {
         const list = listRef.current;
@@ -5650,14 +5760,29 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           }
         };
 
+        const customEndpoint = settings.apiEndpoint === 'custom';
+        if (customEndpoint && !/^https?:\/\/\S+$/i.test(settings.apiBaseUrl)) {
+          finish('error', 'endpoint-missing', '');
+          return;
+        }
+        const effectiveModel = customEndpoint
+          ? normalizeCustomModelId(settings.apiModel) || apiCustomModelList(settings)[0] || ''
+          : settings.apiModel;
+        if (effectiveModel === '') {
+          finish('error', 'model-missing', '');
+          return;
+        }
         const payload = {
-          model: settings.apiModel,
-          thinking: settings.apiThinking === true,
-          search: settings.apiSearch === true,
-          title: settings.apiAutoTitle === true && updatedSession.title === '',
+          model: effectiveModel,
+          endpoint: customEndpoint ? 'custom' : 'official',
+          ...(customEndpoint ? { baseUrl: settings.apiBaseUrl, protocol: settings.apiProtocol } : {}),
+          thinking: !customEndpoint && settings.apiThinking === true,
+          search: !customEndpoint && settings.apiSearch === true,
+          title: !customEndpoint && settings.apiAutoTitle === true && updatedSession.title === '',
           messages: buildApiMessages({ messages: history }, question, {
             turns: settings.apiHistoryTurns,
             locale,
+            reminder: !customEndpoint,
           }),
         };
 
@@ -5817,9 +5942,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const keyBanner =
         keyState !== null && keyState.supported === false
           ? t('settings.apiKeyUnsupported')
-          : keyState !== null && keyState.configured === false
-            ? t('api.error.keyMissing')
-            : null;
+          : keyState !== null && customEndpoint && keyState.pluginConfigured !== true
+            ? t('api.error.customKeyMissing')
+            : keyState !== null && keyState.configured === false
+              ? t('api.error.keyMissing')
+              : null;
       const errorBanner = error !== null ? apiErrorLabel(t, error.code, error.message) : null;
 
       return h(
@@ -5862,35 +5989,44 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             'select',
             {
               className: 'dsh-dsc-api-select',
-              value: settings.apiModel,
+              value: customEndpoint
+                ? normalizeCustomModelId(settings.apiModel) || apiCustomModelList(settings)[0] || ''
+                : settings.apiModel,
               title: t('settings.apiModel'),
               'aria-label': t('settings.apiModel'),
               onChange: (event) => updateSetting('apiModel', event.target.value),
             },
-            models.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+            modelOptions.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
           ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-dsc-api-toggle',
-              'aria-pressed': settings.apiThinking === true,
-              title: t('settings.apiThinkingHint'),
-              onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
-            },
-            t('api.thinking'),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'dsh-dsc-api-toggle',
-              'aria-pressed': settings.apiSearch === true,
-              title: t('settings.apiSearchHint'),
-              onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
-            },
-            t('api.search'),
-          ),
+          customEndpoint
+            ? null
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-toggle',
+                  'aria-pressed': settings.apiThinking === true,
+                  title: t('settings.apiThinkingHint'),
+                  onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
+                },
+                t('api.thinking'),
+              ),
+          customEndpoint
+            ? null
+            : h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-toggle',
+                  'aria-pressed': settings.apiSearch === true,
+                  title: t('settings.apiSearchHint'),
+                  onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
+                },
+                t('api.search'),
+              ),
+          customEndpoint
+            ? h('span', { className: 'dsh-dsc-api-meta' }, t('settings.apiEndpoint.custom'))
+            : null,
         ),
         keyBanner !== null
           ? h(
@@ -5920,7 +6056,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 'div',
                 { className: 'dsh-dsc-api-empty' },
                 h('div', null, t('api.empty')),
-                h('div', { className: 'dsh-dsc-api-meta' }, t('api.costNotice')),
+                h('div', { className: 'dsh-dsc-api-meta' }, t(customEndpoint ? 'api.customNotice' : 'api.costNotice')),
               )
             : messages.map((message) => {
                 if (message.role === 'user') {
@@ -12151,22 +12287,109 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                     React.Fragment,
                     null,
                     settingsRow(
-                      'settings.apiModel',
-                      null,
+                      'settings.apiEndpoint',
+                      'settings.apiEndpointHint',
                       h(
                         'select',
                         {
                           className: 'dsh-dsc-select',
-                          value: settings.apiModel,
-                          onChange: (event) => updateSetting('apiModel', event.target.value),
+                          value: settings.apiEndpoint,
+                          onChange: (event) =>
+                            updateSetting('apiEndpoint', event.target.value === 'custom' ? 'custom' : 'official'),
                         },
-                        API_MODELS.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+                        h('option', { value: 'official' }, t('settings.apiEndpoint.official')),
+                        h('option', { value: 'custom' }, t('settings.apiEndpoint.custom')),
                       ),
                     ),
-                    settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
-                    settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
+                    settings.apiEndpoint === 'custom'
+                      ? h(
+                          React.Fragment,
+                          null,
+                          settingsRow(
+                            'settings.apiBaseUrl',
+                            'settings.apiBaseUrlHint',
+                            h('input', {
+                              className: 'dsh-dsc-input',
+                              type: 'url',
+                              spellCheck: false,
+                              defaultValue: settings.apiBaseUrl,
+                              placeholder: t('settings.apiBaseUrlPlaceholder'),
+                              onBlur: (event) => {
+                                const value = String(event.target.value || '').trim();
+                                if (value === settings.apiBaseUrl) return;
+                                if (value === '' || /^https?:\/\/\S+$/i.test(value)) {
+                                  updateSetting('apiBaseUrl', value);
+                                }
+                              },
+                            }),
+                          ),
+                          settingsRow(
+                            'settings.apiProtocol',
+                            'settings.apiProtocolHint',
+                            h(
+                              'select',
+                              {
+                                className: 'dsh-dsc-select',
+                                value: settings.apiProtocol,
+                                onChange: (event) =>
+                                  updateSetting(
+                                    'apiProtocol',
+                                    event.target.value === 'anthropic' ? 'anthropic' : 'openai',
+                                  ),
+                              },
+                              h('option', { value: 'openai' }, t('settings.apiProtocol.openai')),
+                              h('option', { value: 'anthropic' }, t('settings.apiProtocol.anthropic')),
+                            ),
+                          ),
+                          settingsRow(
+                            'settings.apiModelCustom',
+                            'settings.apiModelCustomHint',
+                            h('input', {
+                              className: 'dsh-dsc-input',
+                              type: 'text',
+                              spellCheck: false,
+                              value: settings.apiModel,
+                              placeholder: 'deepseek-chat',
+                              onChange: (event) => updateSetting('apiModel', event.target.value),
+                            }),
+                          ),
+                          settingsRow(
+                            'settings.apiModelList',
+                            'settings.apiModelListHint',
+                            h('input', {
+                              className: 'dsh-dsc-input',
+                              type: 'text',
+                              spellCheck: false,
+                              defaultValue: settings.apiCustomModels,
+                              placeholder: t('settings.apiModelListPlaceholder'),
+                              onBlur: (event) => {
+                                const value = String(event.target.value || '').slice(0, 2000);
+                                if (value !== settings.apiCustomModels) updateSetting('apiCustomModels', value);
+                              },
+                            }),
+                          ),
+                        )
+                      : h(
+                          React.Fragment,
+                          null,
+                          settingsRow(
+                            'settings.apiModel',
+                            null,
+                            h(
+                              'select',
+                              {
+                                className: 'dsh-dsc-select',
+                                value: settings.apiModel,
+                                onChange: (event) => updateSetting('apiModel', event.target.value),
+                              },
+                              API_MODELS.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
+                            ),
+                          ),
+                          settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
+                          settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
+                          settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null),
+                        ),
                     settingsCheck('apiShowReasoning', 'settings.apiShowReasoning', null),
-                    settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null),
                     settingsRow(
                       'settings.apiHistoryTurns',
                       'settings.apiHistoryTurnsHint',
@@ -12192,7 +12415,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                         'div',
                         { className: 'dsh-dsc-form-copy' },
                         h('span', null, t('settings.apiKey')),
-                        h('small', null, apiKeySourceLabel(t, apiKeyState)),
+                        h('small', null, apiKeySourceLabel(t, apiKeyState, settings.apiEndpoint === 'custom')),
                       ),
                       h(
                         'div',
@@ -12265,7 +12488,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                           apiKeyNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, apiKeyNotice),
                         )
                       : null,
-                    h('p', { className: 'dsh-dsc-text' }, t('settings.apiCost')),
+                    h(
+                      'p',
+                      { className: 'dsh-dsc-text' },
+                      t(settings.apiEndpoint === 'custom' ? 'api.customNotice' : 'settings.apiCost'),
+                    ),
                   )
                 : null,
               settingsRow(
@@ -14312,6 +14539,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiErrorFromResponse,
         apiErrorLabel,
         apiKeySourceLabel,
+        apiCustomModelList,
+        normalizeCustomModelId,
         isRetryableApiError,
         readApiSse,
       },

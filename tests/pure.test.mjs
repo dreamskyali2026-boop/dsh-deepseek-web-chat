@@ -181,6 +181,8 @@ const {
   apiErrorFromResponse,
   apiErrorLabel,
   apiKeySourceLabel,
+  apiCustomModelList,
+  normalizeCustomModelId,
   isRetryableApiError,
   readApiSse,
 } = plugin.__test;
@@ -1034,7 +1036,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.6.0');
+  assert.equal(parsed.version, '2.7.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2344,7 +2346,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.6.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '2.7.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3818,4 +3820,111 @@ test('api key source label reflects the active credential source', () => {
     apiKeySourceLabel(t, { supported: true, configured: false, pluginConfigured: false, sharedConfigured: false }),
     'settings.apiKeyMissing',
   );
+});
+
+test('custom endpoint settings normalize URL, protocol, models and model id', () => {
+  const settings = normalizeSettings({
+    chatSource: 'api',
+    apiEndpoint: 'custom',
+    apiBaseUrl: '  https://relay.example/v1  ',
+    apiProtocol: 'anthropic',
+    apiCustomModels: 'deepseek-chat, qwen-max\nvendor/model',
+    apiModel: 'vendor/model',
+  });
+  assert.equal(settings.apiEndpoint, 'custom');
+  assert.equal(settings.apiBaseUrl, 'https://relay.example/v1');
+  assert.equal(settings.apiProtocol, 'anthropic');
+  assert.equal(settings.apiModel, 'vendor/model');
+  assert.deepEqual(apiCustomModelList(settings), ['deepseek-chat', 'qwen-max', 'vendor/model']);
+
+  assert.equal(normalizeCustomModelId('vendor/model-1:beta'), 'vendor/model-1:beta');
+  assert.equal(normalizeCustomModelId('bad model'), '');
+  assert.equal(normalizeCustomModelId('x'.repeat(81)), '');
+  assert.equal(apiCustomModelList('a,a;b\nc').length, 3);
+
+  const official = normalizeSettings({ apiEndpoint: 'official', apiModel: 'vendor/model' });
+  assert.equal(official.apiModel, 'deepseek-flash');
+  assert.equal(normalizeSettings({ apiEndpoint: 'custom', apiModel: '' }).apiModel, '');
+  assert.equal(normalizeSettings({ apiBaseUrl: 'not a url with spaces' }).apiBaseUrl, '');
+});
+
+test('custom endpoints skip the official reminder in request messages', () => {
+  const session = {
+    messages: [
+      { id: 'u1', role: 'user', text: 'hi' },
+      { id: 'a1', role: 'assistant', status: 'done', blocks: [{ type: 'text', text: 'hello' }] },
+    ],
+  };
+  const official = buildApiMessages(session, 'again', { turns: 5, locale: 'zh', now: new Date(2026, 11, 6) });
+  assert.equal(official[0].role, 'latest_reminder');
+  const custom = buildApiMessages(session, 'again', {
+    turns: 5,
+    locale: 'zh',
+    now: new Date(2026, 11, 6),
+    reminder: false,
+  });
+  assert.equal(custom[0].role, 'user');
+  assert.equal(custom[0].content, 'hi');
+});
+
+test('custom endpoint key label explains the plugin key requirement', () => {
+  assert.equal(
+    apiKeySourceLabel(t, { supported: true, configured: true, pluginConfigured: false, sharedConfigured: true }, true),
+    'settings.apiKeyCustomRequired',
+  );
+  assert.equal(
+    apiKeySourceLabel(t, { supported: true, configured: true, pluginConfigured: true, sharedConfigured: false }, true),
+    'settings.apiKeyPlugin',
+  );
+});
+
+test('ApiChat hides official-only toggles for a custom endpoint', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({
+      t,
+      settings: normalizeSettings({
+        chatSource: 'api',
+        apiEndpoint: 'custom',
+        apiBaseUrl: 'https://relay.example/v1',
+        apiProtocol: 'openai',
+        apiModel: 'relay-model',
+        apiCustomModels: 'relay-model, other-model',
+      }),
+      updateSetting() {},
+    });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /relay-model/);
+    assert.match(flat, /api\.placeholder/);
+    assert.match(flat, /api\.customNotice/);
+    assert.equal(flat.includes('api.thinking'), false);
+    assert.equal(flat.includes('api.search'), false);
+  } finally {
+    globalThis.window = previousWindow;
+  }
 });

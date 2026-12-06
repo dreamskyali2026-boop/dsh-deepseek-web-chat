@@ -14,6 +14,11 @@ const {
   normalizeChatPayload,
   buildUpstreamBody,
   normalizeApiKeyValue,
+  normalizeCustomBaseUrl,
+  customMessagesUrl,
+  buildUpstreamRequest,
+  openAiToAnthropicStream,
+  mapOpenAiStop,
   handleChatRequest,
   handleModelsRequest,
   handleKeyRequest,
@@ -532,4 +537,171 @@ test('key route rejects malformed keys and a service without records', async () 
   const unsupported = await handleKeyRequest(chatCtx(limited), keyPost({ key: 'sk-12345678' }));
   assert.equal(unsupported.status, 503);
   assert.equal((await unsupported.json()).error, 'unsupported');
+});
+
+/* ------------------------- custom endpoint ------------------------- */
+
+function customChat(extra = {}) {
+  return validChatPayload({
+    endpoint: 'custom',
+    baseUrl: 'https://relay.example/v1',
+    protocol: 'openai',
+    model: 'relay-model',
+    thinking: true,
+    search: true,
+    title: true,
+    ...extra,
+  });
+}
+
+async function readSseFrames(body) {
+  const text = await new Response(body).text();
+  return text
+    .split('\n\n')
+    .filter((block) => block.trim() !== '')
+    .map((block) => {
+      const lines = block.split('\n');
+      const event = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+      const data = lines.find((line) => line.startsWith('data:'))?.slice(5).trim();
+      return { event, data: JSON.parse(data) };
+    });
+}
+
+test('custom base URLs are normalized and unsafe forms are rejected', () => {
+  assert.equal(normalizeCustomBaseUrl(' https://relay.example/v1/ '), 'https://relay.example/v1');
+  assert.equal(normalizeCustomBaseUrl('http://localhost:8080/v1'), 'http://localhost:8080/v1');
+  assert.equal(normalizeCustomBaseUrl('https://relay.example'), 'https://relay.example');
+  assert.equal(normalizeCustomBaseUrl('ftp://relay.example/v1'), null);
+  assert.equal(normalizeCustomBaseUrl('https://user:pass@relay.example/v1'), null);
+  assert.equal(normalizeCustomBaseUrl('https://relay.example/v1?x=1'), null);
+  assert.equal(normalizeCustomBaseUrl('https://relay.example/v1#x'), null);
+  assert.equal(normalizeCustomBaseUrl('not a url'), null);
+  assert.equal(normalizeCustomBaseUrl('https://'), null);
+  assert.equal(normalizeCustomBaseUrl(null), null);
+});
+
+test('custom messages URLs follow the selected protocol', () => {
+  assert.equal(customMessagesUrl('https://relay.example/v1', 'openai'), 'https://relay.example/v1/chat/completions');
+  assert.equal(customMessagesUrl('https://relay.example', 'openai'), 'https://relay.example/v1/chat/completions');
+  assert.equal(
+    customMessagesUrl('https://relay.example/chat/completions', 'openai'),
+    'https://relay.example/chat/completions',
+  );
+  assert.equal(customMessagesUrl('https://relay.example', 'anthropic'), 'https://relay.example/v1/messages');
+  assert.equal(customMessagesUrl('https://relay.example/v1', 'anthropic'), 'https://relay.example/v1/messages');
+  assert.equal(
+    customMessagesUrl('https://relay.example/anthropic/v1', 'anthropic'),
+    'https://relay.example/anthropic/v1/messages',
+  );
+  assert.equal(customMessagesUrl('https://relay.example/messages', 'anthropic'), 'https://relay.example/messages');
+});
+
+test('custom payloads require a URL and never enable DeepSeek extensions', () => {
+  const payload = normalizeChatPayload(customChat());
+  assert.equal(payload.endpoint, 'custom');
+  assert.equal(payload.baseUrl, 'https://relay.example/v1');
+  assert.equal(payload.protocol, 'openai');
+  assert.equal(payload.thinking, false);
+  assert.equal(payload.search, false);
+  assert.equal(payload.title, false);
+  assert.equal(normalizeChatPayload(customChat({ baseUrl: 'ftp://x.example' })), null);
+  assert.equal(normalizeChatPayload(customChat({ protocol: 'anthropic' })).protocol, 'anthropic');
+});
+
+test('custom requests drop reminders and DeepSeek-only fields', () => {
+  const openai = buildUpstreamRequest(normalizeChatPayload(customChat()));
+  assert.equal(openai.url, 'https://relay.example/v1/chat/completions');
+  assert.equal(openai.protocol, 'openai');
+  assert.deepEqual(openai.body, {
+    model: 'relay-model',
+    messages: [
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '你好！' },
+      { role: 'user', content: '再说一次' },
+    ],
+    stream: true,
+  });
+
+  const anthropic = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'anthropic', baseUrl: 'https://relay.example' })),
+  );
+  assert.equal(anthropic.url, 'https://relay.example/v1/messages');
+  assert.equal('system' in anthropic.body, false);
+  assert.equal('safety_check' in anthropic.body, false);
+  assert.equal('tools' in anthropic.body, false);
+  assert.equal('title' in anthropic.body, false);
+  assert.equal(anthropic.body.messages.length, 3);
+});
+
+test('a custom endpoint never receives the shared DeepSeek key', async () => {
+  const original = globalThis.fetch;
+  let called = 0;
+  globalThis.fetch = async () => {
+    called += 1;
+    return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const sharedOnly = keyStore();
+    sharedOnly.readRecord = async () => undefined;
+    const missing = await handleChatRequest(chatCtx(sharedOnly), chatPost(customChat()));
+    assert.equal(missing.status, 401);
+    assert.equal((await missing.json()).error, 'key-missing');
+    assert.equal(called, 0);
+
+    const withPlugin = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin' } });
+    let captured = null;
+    globalThis.fetch = async (url, init) => {
+      captured = { url, init };
+      return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    };
+    const response = await handleChatRequest(chatCtx(withPlugin), chatPost(customChat()));
+    assert.equal(response.status, 200);
+    assert.equal(captured.url, 'https://relay.example/v1/chat/completions');
+    assert.equal(captured.init.headers.authorization, 'Bearer sk-plugin');
+    assert.equal('x-api-key' in captured.init.headers, false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('OpenAI SSE is rewritten into Anthropic events for the client', async () => {
+  const encoder = new TextEncoder();
+  const upstream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"reasoning_content":"先想"},"finish_reason":null}]}\n\n'));
+      controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"答"},"finish_reason":null}]}\n\n'));
+      controller.enqueue(
+        encoder.encode(
+          'data: {"choices":[{"delta":{"content":"案"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\n',
+        ),
+      );
+      controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+      controller.close();
+    },
+  });
+  const frames = await readSseFrames(openAiToAnthropicStream(upstream));
+  assert.deepEqual(
+    frames.map((frame) => frame.data.type),
+    [
+      'message_start',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_delta',
+      'content_block_stop',
+      'content_block_stop',
+      'message_delta',
+      'message_stop',
+    ],
+  );
+  assert.equal(frames[1].data.content_block.type, 'thinking');
+  assert.equal(frames[2].data.delta.thinking, '先想');
+  assert.equal(frames[4].data.delta.text, '答');
+  assert.equal(frames[5].data.delta.text, '案');
+  assert.equal(frames[8].data.delta.stop_reason, 'end_turn');
+  assert.deepEqual(frames[8].data.usage, { input_tokens: 3, output_tokens: 2 });
+  assert.equal(mapOpenAiStop('length'), 'max_tokens');
+  assert.equal(mapOpenAiStop('content_filter'), 'refusal');
+  assert.equal(mapOpenAiStop('stop'), 'end_turn');
 });
