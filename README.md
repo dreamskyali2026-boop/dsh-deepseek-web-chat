@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.2.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.3.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -37,6 +37,7 @@
 - 请求由 Host 半代理，Key 只在主进程解析，浏览器拿不到明文；请求固定一句 system、`safety_check: high`，不携带任何 agent 提示词或工具，因此首字速度与网页版同一量级（实测 0.4–0.7 秒）。
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
 - **自定义供应商**：设置 → API 聊天 → 供应商，可添加任意服务（名称、Base URL、协议、模型列表、单独的 API Key），面板顶栏一键切换；DeepSeek 官方只是其中一个内置供应商。
+- **Markdown 渲染**：回复里的标题、加粗、斜体、行内代码、代码块、列表、引用、分割线和链接都会正常排版，不再显示 `**`、`###` 这类原始符号；只做安全渲染，不使用 `innerHTML`。
 - **DeepSeek 风格界面**：API 聊天左侧是按今天 / 昨天 / 7 天内 / 30 天内分组的会话列表，右侧是居中的欢迎页、气泡消息和圆角输入卡片，深度思考 / 智能搜索以胶囊开关放在输入框下方；面板变窄时侧栏自动收起，可用左上角按钮展开。
 - **模型切换**：输入框右下角是模型按钮，弹出带搜索的分组列表（DeepSeek 官方 + 每个供应商），点一行同时切换供应商和模型，选中项带勾；设置里的「模型」沿用 DSH 的卡片式管理：官方与自定义供应商各一行、绿点表示 Key 已配置、虚线「+ 添加提供商」。
 - 协议支持 OpenAI Chat Completions（`/chat/completions`）、OpenAI Responses（`/v1/responses`）、Anthropic（`/v1/messages`）；OpenAI 两种协议的 SSE 都由 Host 重写成同一套事件，面板行为不变。

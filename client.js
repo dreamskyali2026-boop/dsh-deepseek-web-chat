@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.2.0';
+    const PLUGIN_VERSION = '3.3.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -4991,6 +4991,62 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   font-size: 14px;
   line-height: 1.75;
 }
+.dsh-dsc-api-md {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.dsh-dsc-api-md > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dsh-dsc-md-heading {
+  margin: 6px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.dsh-dsc-md-heading:first-child { margin-top: 0; }
+.dsh-dsc-api-md h1.dsh-dsc-md-heading { font-size: 19px; }
+.dsh-dsc-api-md h2.dsh-dsc-md-heading { font-size: 17px; }
+.dsh-dsc-md-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.dsh-dsc-md-list > li { line-height: 1.7; }
+.dsh-dsc-md-quote {
+  margin: 0;
+  padding: 2px 0 2px 10px;
+  border-left: 2px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  white-space: pre-wrap;
+}
+.dsh-dsc-md-hr {
+  width: 100%;
+  margin: 4px 0;
+  border: 0;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+}
+.dsh-dsc-md-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+.dsh-dsc-api-md a {
+  color: #4d6bfe;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.dsh-dsc-api-md a:hover { text-decoration: underline; }
+.dsh-dsc-api-md strong { font-weight: 600; }
+
 .dsh-dsc-api-think {
   padding: 6px 10px;
   border: 0.5px solid var(--dsw-alias-border-l3);
@@ -6028,6 +6084,262 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       }
       if (last < source.length) segments.push({ kind: 'text', text: source.slice(last) });
       return segments.filter((segment) => segment.text !== '');
+    }
+
+    /**
+     * Split inline markdown into text/bold/italic/code/strike/link segments.
+     * Hand-rolled so the bundle stays dependency-free and never injects HTML.
+     * @param text - one line or paragraph.
+     * @param depth - recursion guard for nested emphasis.
+     * @returns segments in source order.
+     */
+    function apiInlineSegments(text, depth) {
+      const source = typeof text === 'string' ? text : '';
+      const level = typeof depth === 'number' ? depth : 0;
+      if (source === '') return [];
+      if (level > 3) return [{ type: 'text', text: source }];
+      const segments = [];
+      let plain = '';
+      const pushPlain = () => {
+        if (plain !== '') {
+          segments.push({ type: 'text', text: plain });
+          plain = '';
+        }
+      };
+      let index = 0;
+      while (index < source.length) {
+        const rest = source.slice(index);
+        if (rest.startsWith('**') || rest.startsWith('__')) {
+          const marker = rest.slice(0, 2);
+          const end = source.indexOf(marker, index + 2);
+          if (end > index + 2) {
+            pushPlain();
+            segments.push({
+              type: 'bold',
+              children: apiInlineSegments(source.slice(index + 2, end), level + 1),
+            });
+            index = end + 2;
+            continue;
+          }
+        }
+        if (rest.startsWith('~~')) {
+          const end = source.indexOf('~~', index + 2);
+          if (end > index + 2) {
+            pushPlain();
+            segments.push({
+              type: 'strike',
+              children: apiInlineSegments(source.slice(index + 2, end), level + 1),
+            });
+            index = end + 2;
+            continue;
+          }
+        }
+        if (source[index] === '`') {
+          const end = source.indexOf('`', index + 1);
+          if (end > index + 1) {
+            pushPlain();
+            segments.push({ type: 'code', text: source.slice(index + 1, end) });
+            index = end + 1;
+            continue;
+          }
+        }
+        if (source[index] === '[') {
+          const match = /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/.exec(rest);
+          if (match !== null) {
+            pushPlain();
+            segments.push({ type: 'link', href: match[2], children: apiInlineSegments(match[1], level + 1) });
+            index += match[0].length;
+            continue;
+          }
+        }
+        if (rest.startsWith('http://') || rest.startsWith('https://')) {
+          const match = /^https?:\/\/[^\s<>()\]]+/.exec(rest);
+          if (match !== null) {
+            pushPlain();
+            const href = match[0].replace(/[.,;:!?]+$/, '');
+            segments.push({ type: 'link', href, children: [{ type: 'text', text: href }] });
+            index += href.length;
+            continue;
+          }
+        }
+        if (source[index] === '*' && source[index + 1] !== '*') {
+          const end = source.indexOf('*', index + 1);
+          if (end > index + 1 && source[end + 1] !== '*' && !source.slice(index + 1, end).includes('\n')) {
+            pushPlain();
+            segments.push({
+              type: 'italic',
+              children: apiInlineSegments(source.slice(index + 1, end), level + 1),
+            });
+            index = end + 1;
+            continue;
+          }
+        }
+        if (source[index] === '_' && source[index + 1] !== '_') {
+          const before = index === 0 ? '' : source[index - 1];
+          const end = source.indexOf('_', index + 1);
+          if (
+            end > index + 1 &&
+            source[end + 1] !== '_' &&
+            !/[A-Za-z0-9]/.test(before) &&
+            !source.slice(index + 1, end).includes('\n')
+          ) {
+            pushPlain();
+            segments.push({
+              type: 'italic',
+              children: apiInlineSegments(source.slice(index + 1, end), level + 1),
+            });
+            index = end + 1;
+            continue;
+          }
+        }
+        plain += source[index];
+        index += 1;
+      }
+      pushPlain();
+      return segments;
+    }
+
+    /**
+     * Parse a reply into block-level markdown nodes.
+     * @param text - assistant reply text.
+     * @returns blocks such as heading/paragraph/list/quote/code/hr.
+     */
+    function apiMarkdownBlocks(text) {
+      const source = (typeof text === 'string' ? text : '').replace(/\r\n?/g, '\n');
+      const lines = source.split('\n');
+      const blocks = [];
+      let paragraph = [];
+      let index = 0;
+      const flush = () => {
+        if (paragraph.length === 0) return;
+        blocks.push({ type: 'paragraph', text: paragraph.join('\n') });
+        paragraph = [];
+      };
+      while (index < lines.length) {
+        const line = lines[index];
+        const fence = /^```\s*([A-Za-z0-9_+-]*)\s*$/.exec(line);
+        if (fence !== null) {
+          flush();
+          const code = [];
+          index += 1;
+          while (index < lines.length && !/^```\s*$/.test(lines[index])) {
+            code.push(lines[index]);
+            index += 1;
+          }
+          index += 1;
+          blocks.push({ type: 'code', lang: fence[1], text: code.join('\n') });
+          continue;
+        }
+        const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+        if (heading !== null) {
+          flush();
+          blocks.push({ type: 'heading', level: heading[1].length, text: heading[2].trim() });
+          index += 1;
+          continue;
+        }
+        if (/^\s*([-*_])\s*(?:\1\s*){2,}$/.test(line)) {
+          flush();
+          blocks.push({ type: 'hr' });
+          index += 1;
+          continue;
+        }
+        if (/^>\s?/.test(line)) {
+          flush();
+          const quote = [];
+          while (index < lines.length && /^>\s?/.test(lines[index])) {
+            quote.push(lines[index].replace(/^>\s?/, ''));
+            index += 1;
+          }
+          blocks.push({ type: 'quote', text: quote.join('\n') });
+          continue;
+        }
+        if (/^\s*[-*+]\s+/.test(line)) {
+          flush();
+          const items = [];
+          while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
+            items.push(lines[index].replace(/^\s*[-*+]\s+/, ''));
+            index += 1;
+          }
+          blocks.push({ type: 'list', ordered: false, items });
+          continue;
+        }
+        if (/^\s*\d+[.)]\s+/.test(line)) {
+          flush();
+          const items = [];
+          while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
+            items.push(lines[index].replace(/^\s*\d+[.)]\s+/, ''));
+            index += 1;
+          }
+          blocks.push({ type: 'list', ordered: true, items });
+          continue;
+        }
+        if (line.trim() === '') {
+          flush();
+          index += 1;
+          continue;
+        }
+        paragraph.push(line);
+        index += 1;
+      }
+      flush();
+      return blocks;
+    }
+
+    /** Render inline segments to React nodes. */
+    function apiInlineNodes(segments, keyPrefix) {
+      return (Array.isArray(segments) ? segments : []).map((segment, index) => {
+        const key = keyPrefix + '-' + index;
+        if (segment.type === 'bold') return h('strong', { key }, apiInlineNodes(segment.children, key));
+        if (segment.type === 'italic') return h('em', { key }, apiInlineNodes(segment.children, key));
+        if (segment.type === 'strike') return h('del', { key }, apiInlineNodes(segment.children, key));
+        if (segment.type === 'code') return h('code', { key, className: 'dsh-dsc-md-code' }, segment.text);
+        if (segment.type === 'link') {
+          return h(
+            'a',
+            { key, href: segment.href, target: '_blank', rel: 'noopener noreferrer' },
+            apiInlineNodes(segment.children, key),
+          );
+        }
+        return h('span', { key }, segment.text);
+      });
+    }
+
+    /** Render one assistant text block as safe markdown. */
+    function ApiMarkdown({ text }) {
+      const blocks = apiMarkdownBlocks(text);
+      return h(
+        'div',
+        { className: 'dsh-dsc-api-md' },
+        blocks.map((block, index) => {
+          const key = 'md-' + index;
+          if (block.type === 'heading') {
+            const level = Math.min(6, Math.max(1, block.level));
+            return h(
+              'h' + level,
+              { key, className: 'dsh-dsc-md-heading' },
+              apiInlineNodes(apiInlineSegments(block.text), key),
+            );
+          }
+          if (block.type === 'code') {
+            return h('pre', { key, className: 'dsh-dsc-api-code' }, h('code', null, block.text));
+          }
+          if (block.type === 'hr') return h('hr', { key, className: 'dsh-dsc-md-hr' });
+          if (block.type === 'quote') {
+            return h(
+              'blockquote',
+              { key, className: 'dsh-dsc-md-quote' },
+              apiInlineNodes(apiInlineSegments(block.text), key),
+            );
+          }
+          if (block.type === 'list') {
+            const items = block.items.map((item, itemIndex) =>
+              h('li', { key: key + '-' + itemIndex }, apiInlineNodes(apiInlineSegments(item), key + '-' + itemIndex)),
+            );
+            return h(block.ordered ? 'ol' : 'ul', { key, className: 'dsh-dsc-md-list' }, items);
+          }
+          return h('p', { key }, apiInlineNodes(apiInlineSegments(block.text), key));
+        }),
+      );
     }
 
     const API_RETRYABLE = new Set(['network', 'rate-limited', 'server-busy']);
@@ -7072,17 +7384,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             texts.length === 0 && message.status === 'streaming'
               ? h('div', { className: 'dsh-dsc-api-meta' }, t('api.thinkingRunning'))
               : null,
-            texts.map((block, index) =>
-              h(
-                'div',
-                { key: 'text-' + index },
-                apiTextSegments(block.text).map((segment, segmentIndex) =>
-                  segment.kind === 'code'
-                    ? h('pre', { key: segmentIndex, className: 'dsh-dsc-api-code' }, h('code', null, segment.text))
-                    : h('div', { key: segmentIndex, className: 'dsh-dsc-api-text' }, segment.text),
-                ),
-              ),
-            ),
+            texts.map((block, index) => h('div', { key: 'text-' + index }, ApiMarkdown({ text: block.text }))),
             message.status === 'error' && typeof message.error === 'string'
               ? h(
                   'div',
@@ -15932,6 +16234,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiSystemPrompt,
         apiReplyText,
         apiTextSegments,
+        apiInlineSegments,
+        apiMarkdownBlocks,
         applyApiEvent,
         buildApiMessages,
         normalizeApiStore,

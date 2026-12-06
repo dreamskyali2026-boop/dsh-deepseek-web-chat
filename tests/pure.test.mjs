@@ -172,6 +172,8 @@ const {
   apiSystemPrompt,
   apiReplyText,
   apiTextSegments,
+  apiInlineSegments,
+  apiMarkdownBlocks,
   applyApiEvent,
   buildApiMessages,
   normalizeApiStore,
@@ -1041,7 +1043,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '3.2.0');
+  assert.equal(parsed.version, '3.3.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2351,7 +2353,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '3.2.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '3.3.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3909,7 +3911,7 @@ test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
               role: 'assistant',
               blocks: [
                 { type: 'thinking', thinking: '先打个招呼' },
-                { type: 'text', text: '你好呀，有什么可以帮你？' },
+                { type: 'text', text: '你好呀，**有什么**可以帮你？\n\n- 第一项\n- 第二项' },
               ],
               status: 'done',
               createdAt: now - 1000,
@@ -3951,7 +3953,10 @@ test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
     assert.match(flat, /dsh-dsc-api-thread/);
     assert.match(flat, /dsh-dsc-api-bubble/);
     assert.match(flat, /dsh-dsc-api-think/);
-    assert.match(flat, /你好呀，有什么可以帮你？/);
+    assert.match(flat, /你好呀，/);
+    assert.match(flat, /"type":"strong"/);
+    assert.match(flat, /dsh-dsc-md-list/);
+    assert.equal(flat.includes('**有什么**'), false);
     assert.match(flat, /dsh-dsc-api-dock/);
     assert.equal(flat.includes('dsh-dsc-api-welcome'), false);
   } finally {
@@ -4215,4 +4220,40 @@ test('custom providers receive a dated system note', () => {
   assert.match(en, /^Current date: 2026-12-07 \(Monday\)/);
   assert.match(en, /search/);
   assert.equal(apiSystemPrompt('zh', now).includes('2025'), false);
+});
+
+test('markdown blocks cover headings, lists, quotes, rules and fences', () => {
+  const blocks = apiMarkdownBlocks(
+    ['### 今日天气', '', '**上午** 多云', '', '- 第一项', '- 第二项', '', '1. 步骤一', '2. 步骤二', '', '> 提示', '', '---', '', '```js', 'const a = 1;', '```'].join('\n'),
+  );
+  assert.deepEqual(
+    blocks.map((block) => block.type),
+    ['heading', 'paragraph', 'list', 'list', 'quote', 'hr', 'code'],
+  );
+  assert.equal(blocks[0].level, 3);
+  assert.equal(blocks[0].text, '今日天气');
+  assert.equal(blocks[2].ordered, false);
+  assert.deepEqual(blocks[2].items, ['第一项', '第二项']);
+  assert.equal(blocks[3].ordered, true);
+  assert.equal(blocks[4].text, '提示');
+  assert.equal(blocks[6].lang, 'js');
+  assert.equal(blocks[6].text, 'const a = 1;');
+});
+
+test('inline markdown segments cover bold, italic, code, links and strike', () => {
+  const segments = apiInlineSegments('**粗体** *斜体* `code` [链接](https://example.com/a) ~~删除~~ 普通');
+  assert.deepEqual(
+    segments.map((segment) => segment.type),
+    ['bold', 'text', 'italic', 'text', 'code', 'text', 'link', 'text', 'strike', 'text'],
+  );
+  assert.equal(segments[0].children[0].text, '粗体');
+  assert.equal(segments[2].children[0].text, '斜体');
+  assert.equal(segments[4].text, 'code');
+  assert.equal(segments[6].href, 'https://example.com/a');
+  assert.equal(segments[8].children[0].text, '删除');
+  assert.equal(segments[9].text, ' 普通');
+
+  const unmatched = apiInlineSegments('2 * 3 = 6，未闭合 ** 保持原样');
+  assert.equal(unmatched.some((segment) => segment.type === 'bold' || segment.type === 'italic'), false);
+  assert.equal(apiInlineSegments('').length, 0);
 });
