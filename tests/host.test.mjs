@@ -13,6 +13,7 @@ const {
   API_SYSTEM_PROMPT,
   normalizeChatPayload,
   buildUpstreamBody,
+  normalizeApiKeyValue,
   handleChatRequest,
   handleModelsRequest,
   handleKeyRequest,
@@ -82,7 +83,7 @@ test('host apply registers the authenticated routes once', () => {
   assert.equal(routes[0].requestBody, 'buffered');
   assert.equal(routes[1].requestBody, 'streaming');
   assert.deepEqual(routes[2].methods, ['GET']);
-  assert.deepEqual(routes[3].methods, ['GET']);
+  assert.deepEqual(routes[3].methods, ['GET', 'POST']);
   for (const route of routes) assert.equal(typeof route.fetch, 'function');
   assert.deepEqual(effects, [
     'deepseek-web-chat: assistant message route',
@@ -435,9 +436,100 @@ test('key route reports configuration without exposing the value', async () => {
   );
   const configuredBody = await configured.json();
   assert.equal(configuredBody.configured, true);
-  assert.equal(configuredBody.source, 'store');
+  assert.equal(configuredBody.source, 'shared');
+  assert.equal(configuredBody.sharedConfigured, true);
+  assert.equal(configuredBody.pluginConfigured, false);
   assert.equal(JSON.stringify(configuredBody).includes('sk-'), false);
 
   const absent = await handleKeyRequest(chatCtx(undefined));
   assert.equal((await absent.json()).supported, false);
+});
+
+/* ---------------------- plugin-owned key override ---------------------- */
+
+function keyStore(initial = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    map,
+    resolve: async () => ({ value: 'sk-shared-key', source: 'store' }),
+    describe: async () => ({ configured: true, source: 'store', writable: true }),
+    readRecord: async (key) => map.get(key),
+    describeRecord: async (key) => ({ configured: map.has(key), writable: true }),
+    modifyRecord: async (key, mutate) => {
+      const next = await mutate(map.get(key));
+      if (next !== undefined) map.set(key, next);
+      return next;
+    },
+    deleteRecord: async (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+function keyPost(payload) {
+  return new Request('http://127.0.0.1:3080' + KEY_ROUTE_PATH, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+test('key route stores, reports and clears a plugin-owned key', async () => {
+  const credentials = keyStore();
+  const ctx = chatCtx(credentials);
+  const before = await (await handleKeyRequest(ctx, new Request('http://127.0.0.1:3080' + KEY_ROUTE_PATH))).json();
+  assert.equal(before.source, 'shared');
+  assert.equal(before.pluginConfigured, false);
+
+  const saved = await (await handleKeyRequest(ctx, keyPost({ key: 'sk-plugin-123456' }))).json();
+  assert.equal(saved.source, 'plugin');
+  assert.equal(saved.pluginConfigured, true);
+  assert.equal(saved.configured, true);
+  assert.deepEqual(credentials.map.get('dsh-deepseek-web-chat/api-key'), {
+    kind: 'api-key',
+    key: 'sk-plugin-123456',
+  });
+  assert.equal(JSON.stringify(saved).includes('sk-plugin'), false);
+
+  const cleared = await (await handleKeyRequest(ctx, keyPost({ clear: true }))).json();
+  assert.equal(cleared.source, 'shared');
+  assert.equal(credentials.map.has('dsh-deepseek-web-chat/api-key'), false);
+});
+
+test('chat route prefers the plugin-owned key over the shared reference', async () => {
+  const credentials = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin-key' } });
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('data: {"type":"message_stop"}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+  try {
+    const response = await handleChatRequest(chatCtx(credentials), chatPost(validChatPayload()));
+    assert.equal(response.status, 200);
+    assert.equal(captured.init.headers['x-api-key'], 'sk-plugin-key');
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('key route rejects malformed keys and a service without records', async () => {
+  const credentials = keyStore();
+  const ctx = chatCtx(credentials);
+  for (const key of ['short', 'has space', 'x'.repeat(201), null]) {
+    const response = await handleKeyRequest(ctx, keyPost({ key }));
+    assert.equal(response.status, 400, 'rejects ' + String(key));
+    assert.equal((await response.json()).error, 'invalid-key');
+  }
+  assert.equal(normalizeApiKeyValue('  sk-abc12345  '), 'sk-abc12345');
+  assert.equal(normalizeApiKeyValue('bad key'), '');
+  assert.equal(normalizeApiKeyValue(42), '');
+
+  const limited = { describe: async () => ({ configured: true }) };
+  const unsupported = await handleKeyRequest(chatCtx(limited), keyPost({ key: 'sk-12345678' }));
+  assert.equal(unsupported.status, 503);
+  assert.equal((await unsupported.json()).error, 'unsupported');
 });

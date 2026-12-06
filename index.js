@@ -34,6 +34,8 @@ const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
 const DEEPSEEK_MODELS_URL = DEEPSEEK_API_ORIGIN + '/models';
 /** Credential reference shared with the Harness DeepSeek card. */
 const API_KEY_REF = 'DEEPSEEK_API_KEY';
+/** Plugin-owned key record; when present it overrides the shared reference. */
+const PLUGIN_KEY_RECORD = 'dsh-deepseek-web-chat/api-key';
 /** The official demo's one-line identity prompt; keeping it short is what makes API chat fast. */
 const API_SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。';
 /** Largest chat request accepted from the Client half. */
@@ -87,7 +89,7 @@ export function apply(ctx) {
     () =>
       ctx.connection.fetch.register({
         path: KEY_ROUTE_PATH,
-        methods: ['GET'],
+        methods: ['GET', 'POST'],
         requestBody: 'buffered',
         fetch: (request) => handleKeyRequest(ctx, request),
       }),
@@ -323,16 +325,47 @@ function failure(status, error, message) {
  */
 async function resolveApiKey(ctx) {
   const credentials = ctx.get('credentials');
-  if (credentials === undefined || credentials === null || typeof credentials.resolve !== 'function') {
-    return { unsupported: true };
-  }
+  if (credentials === undefined || credentials === null) return { unsupported: true };
+  const pluginKey = await readPluginKey(credentials);
+  if (pluginKey !== '') return { value: pluginKey, source: 'plugin' };
+  if (typeof credentials.resolve !== 'function') return { unsupported: true };
   try {
     const hit = await credentials.resolve(API_KEY_REF);
     const value = hit !== null && typeof hit === 'object' && typeof hit.value === 'string' ? hit.value.trim() : '';
-    return value === '' ? { missing: true } : { value };
+    return value === '' ? { missing: true } : { value, source: 'shared' };
   } catch (error) {
     return { missing: true };
   }
+}
+
+/**
+ * Read the plugin-owned key record.
+ * @param credentials - the credentials service.
+ * @returns the stored key, or an empty string.
+ */
+async function readPluginKey(credentials) {
+  if (credentials === null || credentials === undefined || typeof credentials.readRecord !== 'function') return '';
+  try {
+    const record = await credentials.readRecord(PLUGIN_KEY_RECORD);
+    if (record !== null && typeof record === 'object' && record.kind === 'api-key' && typeof record.key === 'string') {
+      return record.key.trim();
+    }
+  } catch (error) {
+    /* A record the service cannot read behaves like a missing one. */
+  }
+  return '';
+}
+
+/**
+ * @param value - candidate key from the settings form.
+ * @returns the trimmed key, or an empty string when it is not a plausible token.
+ */
+function normalizeApiKeyValue(value) {
+  if (typeof value !== 'string') return '';
+  const key = value.trim();
+  if (key.length < 8 || key.length > 200) return '';
+  if (/[\s\u0000-\u001f\u007f]/.test(key)) return '';
+  return key;
 }
 
 /**
@@ -452,31 +485,67 @@ async function handleModelsRequest(ctx, request) {
  * @param ctx - Host plugin context.
  * @returns `{ ok, supported, configured, source }`.
  */
-async function handleKeyRequest(ctx) {
+async function handleKeyRequest(ctx, request) {
   const credentials = ctx.get('credentials');
-  if (credentials === undefined || credentials === null || typeof credentials.describe !== 'function') {
+  if (credentials === undefined || credentials === null) {
     return Response.json(
-      { ok: true, supported: false, configured: false, source: null },
+      { ok: true, supported: false, configured: false, source: null, pluginConfigured: false, sharedConfigured: false },
       { headers: { 'cache-control': 'no-store' } },
     );
+  }
+  if (request !== undefined && request !== null && request.method === 'POST') {
+    const body = await readJsonBody(request);
+    if (body === null) return failure(400, 'invalid-request');
+    if (typeof credentials.modifyRecord !== 'function' || typeof credentials.deleteRecord !== 'function') {
+      return failure(503, 'unsupported');
+    }
+    try {
+      if (body.clear === true) {
+        await credentials.deleteRecord(PLUGIN_KEY_RECORD);
+      } else {
+        const key = normalizeApiKeyValue(body.key);
+        if (key === '') return failure(400, 'invalid-key');
+        await credentials.modifyRecord(PLUGIN_KEY_RECORD, async () => ({ kind: 'api-key', key }));
+      }
+    } catch (error) {
+      return failure(503, 'unsupported');
+    }
+  }
+  const state = await describeKeyState(credentials);
+  return Response.json({ ok: true, ...state }, { headers: { 'cache-control': 'no-store' } });
+}
+
+/**
+ * Describe the two key sources without exposing either value.
+ * @param credentials - the credentials service.
+ * @returns supported / configured / source / per-source flags.
+ */
+async function describeKeyState(credentials) {
+  let pluginConfigured = false;
+  let sharedConfigured = false;
+  try {
+    if (typeof credentials.describeRecord === 'function') {
+      const info = await credentials.describeRecord(PLUGIN_KEY_RECORD);
+      pluginConfigured = info !== null && typeof info === 'object' && info.configured === true;
+    }
+  } catch (error) {
+    /* Treat an unreadable record as absent. */
   }
   try {
-    const info = await credentials.describe(API_KEY_REF);
-    return Response.json(
-      {
-        ok: true,
-        supported: true,
-        configured: info !== null && typeof info === 'object' && info.configured === true,
-        source: info !== null && typeof info === 'object' && typeof info.source === 'string' ? info.source : null,
-      },
-      { headers: { 'cache-control': 'no-store' } },
-    );
+    if (typeof credentials.describe === 'function') {
+      const info = await credentials.describe(API_KEY_REF);
+      sharedConfigured = info !== null && typeof info === 'object' && info.configured === true;
+    }
   } catch (error) {
-    return Response.json(
-      { ok: true, supported: true, configured: false, source: null },
-      { headers: { 'cache-control': 'no-store' } },
-    );
+    /* Treat an unreadable reference as absent. */
   }
+  return {
+    supported: true,
+    configured: pluginConfigured || sharedConfigured,
+    source: pluginConfigured ? 'plugin' : sharedConfigured ? 'shared' : null,
+    pluginConfigured,
+    sharedConfigured,
+  };
 }
 
 /**
@@ -662,4 +731,7 @@ export const __test = {
   normalizeChatPayload,
   buildUpstreamBody,
   resolveApiKey,
+  normalizeApiKeyValue,
+  describeKeyState,
+  PLUGIN_KEY_RECORD,
 };

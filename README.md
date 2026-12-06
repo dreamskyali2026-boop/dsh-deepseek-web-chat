@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V2.5.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V2.6.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -28,7 +28,7 @@
 
 网页版额度用尽时，可以把面板切到 DeepSeek 官方 API 聊天，不消耗网页额度：
 
-1. 先确保 **设置 → 模型 → DeepSeek** 卡片里已保存 API Key（与 Harness 共用 `DEEPSEEK_API_KEY`，插件不另存一份）。
+1. 先确保 **设置 → 模型 → DeepSeek** 卡片里已保存 API Key；也可以在面板设置的「API 聊天」里保存一份**插件自己的 Key**（优先使用，存本机 Harness 凭据，不显示明文）。
 2. 打开 DeepSeek 面板 → 顶栏齿轮 → **聊天来源** 选 **API（DeepSeek 官方）**。
 3. 面板会换成 API 会话界面：可切换 `deepseek-flash` / `deepseek-v4-pro`，开关「深度思考」和「搜索」，支持流式输出、停止、失败重试和自动标题；对话保存在本机。
 
@@ -37,7 +37,8 @@
 - 请求由 Host 半代理，Key 只在主进程解析，浏览器拿不到明文；请求固定一句 system、`safety_check: high`，不携带任何 agent 提示词或工具，因此首字速度与网页版同一量级（实测 0.4–0.7 秒）。
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
-- API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」配置。
+- API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
+- 自定义 Key 留空即回退到 Harness 的 `DEEPSEEK_API_KEY`；设置里会显示当前用的是哪一份。
 - V2.5 先做纯文本 + 代码块渲染，附件、搜索来源列表、API 会话的接力/复核留在后续版本。
 
 ### 鲸鱼桌宠（V2.4 / V2.4.1）

@@ -1,6 +1,6 @@
 # API 聊天模式 · 需求对齐（以官方 chat-demo 为基准）
 
-> 第 3 版　·　2026-12-06　·　基线 V2.5.0　·　状态：P0 已交付（P1/P2 待排期）
+> 第 4 版　·　2026-12-06　·　基线 V2.6.0　·　状态：P0 已交付（P1/P2 待排期）
 > 参考实现：<https://github.com/deepseek-ai/chat-demo>（MIT，v0.1.4）
 > 在线 demo：<https://cdn.deepseek.com/chat-demo>
 > 关联：`待开发需求.md` §4「明确不做」第 85 / 88 条
@@ -289,7 +289,7 @@ SSE 解析（多行 data、ping、error 帧、无 `[DONE]`）、事件合并（t
 ## 14. 决策记录
 
 - 结论：按方案 B 落地 P0；Host 直连官方 Messages 协议，Key 复用 `DEEPSEEK_API_KEY`，默认 `chatSource = web`，设置里手动切换。
-- 目标版本：V2.5.0（2026-12-06）。
+- 目标版本：V2.5.0（2026-12-06）；V2.6.0 追加插件自己的 API Key（`dsh-deepseek-web-chat/api-key` 记录，优先于 `DEEPSEEK_API_KEY`，设置页可保存/清除）。
 - 已交付：`/api/deepseek-web-chat.chat|models|key` 三条路由；API 会话界面、流式、停止/重试、DeepThink/搜索、模型选择、自动标题、错误映射、本地会话；纯文本 + 代码块渲染。
 - 待排期：A1 接力/复核接回、A2 搜索来源与引用、A3 附件、A4 续写/导出、A5 费用、A6 富文本（见 `待开发需求.md` §4.5）。
 - 反路标修订：第 88 条已收窄为「不做通用多模型聊天客户端，仅保留 DeepSeek 官方 API 的 API 聊天模式」。

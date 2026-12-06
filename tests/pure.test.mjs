@@ -180,6 +180,7 @@ const {
   createApiSession,
   apiErrorFromResponse,
   apiErrorLabel,
+  apiKeySourceLabel,
   isRetryableApiError,
   readApiSse,
 } = plugin.__test;
@@ -1033,7 +1034,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.5.0');
+  assert.equal(parsed.version, '2.6.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2343,7 +2344,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.5.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '2.6.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3800,4 +3801,21 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
   } finally {
     globalThis.window = previousWindow;
   }
+});
+
+test('api key source label reflects the active credential source', () => {
+  assert.equal(apiKeySourceLabel(t, null), '');
+  assert.equal(apiKeySourceLabel(t, { supported: false }), 'settings.apiKeyUnsupported');
+  assert.equal(
+    apiKeySourceLabel(t, { supported: true, configured: true, pluginConfigured: true, sharedConfigured: true }),
+    'settings.apiKeyPlugin',
+  );
+  assert.equal(
+    apiKeySourceLabel(t, { supported: true, configured: true, pluginConfigured: false, sharedConfigured: true }),
+    'settings.apiKeyShared',
+  );
+  assert.equal(
+    apiKeySourceLabel(t, { supported: true, configured: false, pluginConfigured: false, sharedConfigured: false }),
+    'settings.apiKeyMissing',
+  );
 });

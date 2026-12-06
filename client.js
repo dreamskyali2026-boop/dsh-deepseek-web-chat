@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.5.0';
+    const PLUGIN_VERSION = '2.6.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2121,6 +2121,16 @@ window.__ModuleLoader__.load({
       'settings.apiKeyMissing': '未配置。请到 设置 → 模型 → DeepSeek 卡片填写。',
       'settings.apiKeyUnsupported': 'Host 服务未加载或没有凭据服务，请重启 Harness 后重试。',
       'settings.apiKeyRefresh': '刷新状态',
+      'settings.apiKeyPlugin': '使用插件自己的 API Key（优先）',
+      'settings.apiKeyShared': '使用 Harness 凭据（DEEPSEEK_API_KEY）',
+      'settings.apiKeyCustom': '自定义 API Key',
+      'settings.apiKeyCustomHint': '留空则使用 Harness 的 DEEPSEEK_API_KEY；保存后只存在本机 Harness 凭据里，页面不会显示明文。',
+      'settings.apiKeyPlaceholder': 'sk-…（留空表示不覆盖）',
+      'settings.apiKeySave': '保存',
+      'settings.apiKeyClear': '清除自定义 Key',
+      'settings.apiKeySaved': '已保存，本轮之后使用插件自己的 Key。',
+      'settings.apiKeyCleared': '已清除，改用 Harness 凭据。',
+      'settings.apiKeyFailed': '保存失败：{message}',
       'settings.apiCost': 'API 按 token 计费，与网页额度无关。',
       'api.newChat': '新对话',
       'api.untitled': '未命名对话',
@@ -2658,6 +2668,17 @@ window.__ModuleLoader__.load({
       'settings.apiKeyMissing': 'Not configured. Add it in Settings → Models → DeepSeek.',
       'settings.apiKeyUnsupported': 'The Host half is not loaded or has no credentials service. Restart Harness and try again.',
       'settings.apiKeyRefresh': 'Refresh status',
+      'settings.apiKeyPlugin': 'Using the plugin\'s own API key (preferred)',
+      'settings.apiKeyShared': 'Using the Harness credential (DEEPSEEK_API_KEY)',
+      'settings.apiKeyCustom': 'Custom API key',
+      'settings.apiKeyCustomHint':
+        'Leave empty to use the Harness DEEPSEEK_API_KEY. A saved key stays in the local Harness credential store; the page never shows it.',
+      'settings.apiKeyPlaceholder': 'sk-… (leave empty to keep the shared key)',
+      'settings.apiKeySave': 'Save',
+      'settings.apiKeyClear': 'Clear custom key',
+      'settings.apiKeySaved': 'Saved; later requests use the plugin key.',
+      'settings.apiKeyCleared': 'Cleared; back to the Harness credential.',
+      'settings.apiKeyFailed': 'Could not save: {message}',
       'settings.apiCost': 'API usage is billed per token, independent of the web quota.',
       'api.newChat': 'New chat',
       'api.untitled': 'Untitled chat',
@@ -4597,6 +4618,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-banner button:hover {
   background: var(--dsw-alias-interactive-bg-hover);
 }
+.dsh-dsc-api-key-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dsh-dsc-api-key-control .dsh-dsc-input {
+  flex: 1 1 180px;
+  min-width: 160px;
+}
 .dsh-dsc-api-composer {
   flex: none;
   display: flex;
@@ -5285,21 +5316,67 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     async function fetchApiKeyState() {
-      if (typeof fetch !== 'function') return { supported: false, configured: false };
+      if (typeof fetch !== 'function') return emptyApiKeyState(false);
       try {
         const response = await fetch(apiRouteUrl(API_KEY_ROUTE), { credentials: 'same-origin' });
-        if (response.status === 404) return { supported: false, configured: false };
-        if (!response.ok) return { supported: true, configured: false };
+        if (response.status === 404) return emptyApiKeyState(false);
+        if (!response.ok) return emptyApiKeyState(true);
         const body = await response.json();
-        if (body === null || typeof body !== 'object') return { supported: true, configured: false };
+        if (body === null || typeof body !== 'object') return emptyApiKeyState(true);
         return {
           supported: body.supported !== false,
           configured: body.configured === true,
-          source: typeof body.source === 'string' ? body.source : null,
+          source: body.source === 'plugin' || body.source === 'shared' ? body.source : null,
+          pluginConfigured: body.pluginConfigured === true,
+          sharedConfigured: body.sharedConfigured === true,
         };
       } catch (error) {
-        return { supported: true, configured: false };
+        return emptyApiKeyState(true);
       }
+    }
+
+    function emptyApiKeyState(supported) {
+      return { supported, configured: false, source: null, pluginConfigured: false, sharedConfigured: false };
+    }
+
+    /** Store or clear the plugin-owned key; the value only travels to the Host. */
+    async function writeApiKey(body) {
+      if (typeof fetch !== 'function') return { ok: false, error: 'network' };
+      try {
+        const response = await fetch(apiRouteUrl(API_KEY_ROUTE), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          credentials: 'same-origin',
+        });
+        const data = await response.json().catch(() => null);
+        if (response.ok && data !== null && typeof data === 'object' && data.ok === true) {
+          return { ok: true };
+        }
+        return {
+          ok: false,
+          error: data !== null && typeof data === 'object' && typeof data.error === 'string' ? data.error : 'failed',
+        };
+      } catch (error) {
+        return { ok: false, error: 'network' };
+      }
+    }
+
+    function saveApiKey(key) {
+      return writeApiKey({ key });
+    }
+
+    function clearApiKey() {
+      return writeApiKey({ clear: true });
+    }
+
+    /** Human label for the active key source. */
+    function apiKeySourceLabel(t, state) {
+      if (state === null || state === undefined) return '';
+      if (state.supported === false) return t('settings.apiKeyUnsupported');
+      if (state.pluginConfigured === true) return t('settings.apiKeyPlugin');
+      if (state.configured === true) return t('settings.apiKeyShared');
+      return t('settings.apiKeyMissing');
     }
 
     async function fetchApiModels() {
@@ -5383,7 +5460,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** One panel-local chat surface backed by the official API. */
-    function ApiChat({ t, settings, updateSetting }) {
+    function ApiChat({ t, settings, updateSetting, keyRevision = 0 }) {
       const [store, setStore] = React.useState(() => loadApiStore());
       const storeRef = React.useRef(store);
       const [draft, setDraft] = React.useState('');
@@ -5402,6 +5479,22 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
 
       React.useEffect(() => {
+        return () => {
+          if (abortRef.current !== null) {
+            try {
+              abortRef.current.abort();
+            } catch (cause) {
+              /* Already aborted. */
+            }
+          }
+          if (frameRef.current !== 0 && typeof cancelAnimationFrame === 'function') {
+            cancelAnimationFrame(frameRef.current);
+            frameRef.current = 0;
+          }
+        };
+      }, []);
+
+      React.useEffect(() => {
         let cancelled = false;
         void (async () => {
           const [key, rows] = await Promise.all([fetchApiKeyState(), fetchApiModels()]);
@@ -5417,19 +5510,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         })();
         return () => {
           cancelled = true;
-          if (abortRef.current !== null) {
-            try {
-              abortRef.current.abort();
-            } catch (cause) {
-              /* Already aborted. */
-            }
-          }
-          if (frameRef.current !== 0 && typeof cancelAnimationFrame === 'function') {
-            cancelAnimationFrame(frameRef.current);
-            frameRef.current = 0;
-          }
         };
-      }, []);
+      }, [keyRevision]);
 
       React.useEffect(() => {
         const list = listRef.current;
@@ -8607,6 +8689,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [customTemplates, setCustomTemplates] = React.useState(() => loadCustomTemplates());
       // Added in V2.5 after the existing slots for the same reason.
       const [apiKeyState, setApiKeyState] = React.useState(null);
+      const [apiKeyDraft, setApiKeyDraft] = React.useState('');
+      const [apiKeyBusy, setApiKeyBusy] = React.useState(false);
+      const [apiKeyNotice, setApiKeyNotice] = React.useState('');
+      const [apiKeyRevision, setApiKeyRevision] = React.useState(0);
       const dockDragRef = React.useRef(null);
       const hostRef = React.useRef(null);
       const panelRootRef = React.useRef(null);
@@ -8843,6 +8929,25 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const refreshApiKey = React.useCallback(() => {
         void fetchApiKeyState().then((state) => setApiKeyState(state));
       }, []);
+
+      const commitApiKey = async (mode) => {
+        if (apiKeyBusy === true) return;
+        const value = apiKeyDraft.trim();
+        if (mode === 'save' && value === '') return;
+        setApiKeyBusy(true);
+        setApiKeyNotice('');
+        const result = mode === 'save' ? await saveApiKey(value) : await clearApiKey();
+        setApiKeyBusy(false);
+        if (result.ok !== true) {
+          setApiKeyNotice(t('settings.apiKeyFailed', { message: result.error }));
+          return;
+        }
+        setApiKeyDraft('');
+        setApiKeyNotice(mode === 'save' ? t('settings.apiKeySaved') : t('settings.apiKeyCleared'));
+        const state = await fetchApiKeyState();
+        setApiKeyState(state);
+        setApiKeyRevision((current) => current + 1);
+      };
 
       React.useEffect(() => {
         if (settingsOpen !== true || settings.chatSource !== 'api') return undefined;
@@ -12087,17 +12192,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                         'div',
                         { className: 'dsh-dsc-form-copy' },
                         h('span', null, t('settings.apiKey')),
-                        h(
-                          'small',
-                          null,
-                          apiKeyState === null
-                            ? t('settings.apiKeyRefresh')
-                            : apiKeyState.supported === false
-                              ? t('settings.apiKeyUnsupported')
-                              : apiKeyState.configured === true
-                                ? t('settings.apiKeyConfigured')
-                                : t('settings.apiKeyMissing'),
-                        ),
+                        h('small', null, apiKeySourceLabel(t, apiKeyState)),
                       ),
                       h(
                         'div',
@@ -12109,6 +12204,67 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                         ),
                       ),
                     ),
+                    apiKeyState === null || apiKeyState.supported !== false
+                      ? h(
+                          React.Fragment,
+                          null,
+                          h(
+                            'div',
+                            { className: 'dsh-dsc-form-row' },
+                            h(
+                              'div',
+                              { className: 'dsh-dsc-form-copy' },
+                              h('span', null, t('settings.apiKeyCustom')),
+                              h('small', null, t('settings.apiKeyCustomHint')),
+                            ),
+                            h(
+                              'div',
+                              { className: 'dsh-dsc-form-control dsh-dsc-api-key-control' },
+                              h('input', {
+                                className: 'dsh-dsc-input',
+                                type: 'password',
+                                value: apiKeyDraft,
+                                placeholder: t('settings.apiKeyPlaceholder'),
+                                autoComplete: 'off',
+                                spellCheck: false,
+                                'aria-label': t('settings.apiKeyCustom'),
+                                onChange: (event) => {
+                                  setApiKeyDraft(event.target.value);
+                                  setApiKeyNotice('');
+                                },
+                                onKeyDown: (event) => {
+                                  if (event.key !== 'Enter') return;
+                                  event.preventDefault();
+                                  void commitApiKey('save');
+                                },
+                              }),
+                              h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-dsc-button',
+                                  disabled: apiKeyBusy === true || apiKeyDraft.trim() === '',
+                                  onClick: () => void commitApiKey('save'),
+                                },
+                                t('settings.apiKeySave'),
+                              ),
+                              apiKeyState !== null && apiKeyState.pluginConfigured === true
+                                ? h(
+                                    'button',
+                                    {
+                                      type: 'button',
+                                      className: 'dsh-dsc-button',
+                                      disabled: apiKeyBusy === true,
+                                      onClick: () => void commitApiKey('clear'),
+                                    },
+                                    t('settings.apiKeyClear'),
+                                  )
+                                : null,
+                            ),
+                          ),
+                          apiKeyNotice === '' ? null : h('p', { className: 'dsh-dsc-text' }, apiKeyNotice),
+                        )
+                      : null,
                     h('p', { className: 'dsh-dsc-text' }, t('settings.apiCost')),
                   )
                 : null,
@@ -13128,7 +13284,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               className: 'dsh-dsc-host',
               style: apiMode ? { display: 'none' } : undefined,
             }),
-            apiMode ? h(ApiChat, { t, settings, updateSetting }) : null,
+            apiMode ? h(ApiChat, { t, settings, updateSetting, keyRevision: apiKeyRevision }) : null,
             apiMode ? null : overlay,
           ),
           toast !== null
@@ -14155,6 +14311,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         createApiSession,
         apiErrorFromResponse,
         apiErrorLabel,
+        apiKeySourceLabel,
         isRetryableApiError,
         readApiSse,
       },
