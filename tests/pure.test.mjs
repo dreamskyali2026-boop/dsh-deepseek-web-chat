@@ -181,6 +181,8 @@ const {
   apiErrorFromResponse,
   apiErrorLabel,
   apiKeySourceLabel,
+  apiModelGroups,
+  filterApiModelGroups,
   apiGroupSessions,
   apiSessionGroupKey,
   apiCustomModelList,
@@ -1038,7 +1040,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '3.0.1');
+  assert.equal(parsed.version, '3.1.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2348,7 +2350,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '3.0.1', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '3.1.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3848,7 +3850,7 @@ test('custom endpoint settings normalize URL, protocol, models and model id', ()
   assert.equal(apiCustomModelList('a,a;b\nc').length, 3);
 
   const official = normalizeSettings({ apiEndpoint: 'official', apiModel: 'vendor/model' });
-  assert.equal(official.apiModel, 'deepseek-flash');
+  assert.equal(official.apiModel, 'vendor/model');
   assert.equal(normalizeSettings({ apiEndpoint: 'custom', apiModel: '' }).apiModel, '');
   assert.equal(normalizeSettings({ apiBaseUrl: 'not a url with spaces' }).apiBaseUrl, '');
 });
@@ -4041,4 +4043,163 @@ test('api conversation groups bucket sessions by age', () => {
     groups.map((group) => group.items.map((item) => item.id)),
     [['b'], ['c'], ['a'], ['d']],
   );
+});
+
+test('model picker groups official models and providers, and filters by query', () => {
+  const groups = apiModelGroups(
+    [
+      { id: 'p-a', name: '我的中转', models: ['relay-a', 'relay-b'] },
+      { id: 'p-b', name: '空供应商', models: [] },
+    ],
+    [
+      { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' },
+      { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+    ],
+    'DeepSeek 官方',
+  );
+  assert.deepEqual(
+    groups.map((group) => [group.id, group.name, group.options.map((option) => option.id)]),
+    [
+      ['official', 'DeepSeek 官方', ['deepseek-flash', 'deepseek-v4-pro']],
+      ['p-a', '我的中转', ['relay-a', 'relay-b']],
+    ],
+  );
+
+  assert.equal(filterApiModelGroups(groups, '').length, 2);
+  assert.deepEqual(
+    filterApiModelGroups(groups, 'relay-b').map((group) => [group.id, group.options.map((option) => option.id)]),
+    [['p-a', ['relay-b']]],
+  );
+  assert.deepEqual(
+    filterApiModelGroups(groups, '我的').map((group) => group.id),
+    ['p-a'],
+  );
+  assert.deepEqual(filterApiModelGroups(groups, 'zzz'), []);
+});
+
+test('ApiChat model trigger shows the active provider and model', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({
+      t,
+      settings: normalizeSettings({ chatSource: 'api', apiProviderId: 'p-a', apiModel: 'relay-b' }),
+      updateSetting() {},
+      providers: [
+        {
+          id: 'p-a',
+          name: '我的中转',
+          baseUrl: 'https://relay.example/v1',
+          protocol: 'openai',
+          models: ['relay-a', 'relay-b'],
+          keyConfigured: true,
+        },
+      ],
+    });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api-model-trigger/);
+    assert.match(flat, /relay-b/);
+    assert.match(flat, /aria-haspopup":"listbox/);
+    assert.equal(flat.includes('dsh-dsc-api-model-menu'), false);
+    assert.equal(flat.includes('dsh-dsc-api-top-tools'), false);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+    stateIndex = 0;
+    states.length = 0;
+  }
+});
+
+test('settings dialog renders the DSH-style model provider cards', () => {
+  const states = [];
+  let stateIndex = 0;
+  const refs = [];
+  let refIndex = 0;
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      if (index === 0) states[index] = true;
+      if (index === 3) states[index] = 'ready';
+      if (index === 13) states[index] = 'in';
+      if (index === 16) states[index] = true;
+      const setter = (value) => {
+        states[index] = typeof value === 'function' ? value(states[index]) : value;
+      };
+      return [states[index], setter];
+    },
+    useRef(initial) {
+      const index = refIndex++;
+      if (!(index in refs)) refs[index] = { current: initial };
+      return refs[index];
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.setItem(
+    'dsh-deepseek-web-chat.settings.v1',
+    JSON.stringify({ chatSource: 'api', apiProviderId: 'official' }),
+  );
+  try {
+    const panel = ChatPanel(
+      {
+        back() {},
+        open() {},
+        delivery: { currentSessionId() { return 's1'; }, deliver() { return { ok: false }; } },
+        listTargets() {
+          return [{ id: 's1', title: '当前会话', cwd: '/tmp' }];
+        },
+        t,
+        usePanelInfo(selector) {
+          return selector({ activePanelId: 'deepseek-web-chat' });
+        },
+      },
+      reactStub,
+    );
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-models/);
+    assert.match(flat, /settings.apiModelsTitle/);
+    assert.match(flat, /settings.apiModelsDesc/);
+    assert.match(flat, /dsh-dsc-model-card/);
+    assert.match(flat, /settings.apiProvider.builtinTag/);
+    assert.match(flat, /dsh-dsc-models-add/);
+    assert.match(flat, /settings.apiProvider.add/);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.settings.v1');
+    globalThis.window = previousWindow;
+  }
 });
