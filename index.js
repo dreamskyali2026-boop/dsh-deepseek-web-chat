@@ -395,7 +395,7 @@ async function handleChatRequest(ctx, request) {
 
   const spec = buildUpstreamRequest(payload);
   const headers = { 'content-type': 'application/json', accept: 'text/event-stream' };
-  if (spec.protocol === 'openai') {
+  if (spec.protocol === 'openai' || spec.protocol === 'openai-responses') {
     headers.authorization = 'Bearer ' + key.value;
   } else {
     headers['x-api-key'] = key.value;
@@ -424,7 +424,12 @@ async function handleChatRequest(ctx, request) {
   if (upstream.body === null || upstream.body === undefined || !contentType.includes('text/event-stream')) {
     return failure(502, 'protocol');
   }
-  const stream = spec.protocol === 'openai' ? openAiToAnthropicStream(upstream.body) : upstream.body;
+  const stream =
+    spec.protocol === 'openai'
+      ? openAiToAnthropicStream(upstream.body)
+      : spec.protocol === 'openai-responses'
+        ? responsesToAnthropicStream(upstream.body)
+        : upstream.body;
   return new Response(stream, {
     status: 200,
     headers: {
@@ -595,7 +600,8 @@ function normalizeChatPayload(raw) {
   if (endpoint === 'custom') {
     baseUrl = normalizeCustomBaseUrl(raw.baseUrl);
     if (baseUrl === null) return null;
-    protocol = raw.protocol === 'anthropic' ? 'anthropic' : 'openai';
+    protocol =
+      raw.protocol === 'anthropic' ? 'anthropic' : raw.protocol === 'openai-responses' ? 'openai-responses' : 'openai';
   }
   if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_CHAT_MESSAGES) return null;
   const messages = [];
@@ -608,16 +614,15 @@ function normalizeChatPayload(raw) {
     messages.push(message);
   }
   const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
-  const extended = endpoint === 'official';
   return {
     endpoint,
     baseUrl,
     protocol,
     model,
     messages,
-    thinking: extended && raw.thinking === true,
-    search: extended && raw.search === true,
-    title: extended && raw.title === true,
+    thinking: raw.thinking === true,
+    search: raw.search === true,
+    title: endpoint === 'official' && raw.title === true,
     maxTokens: maxTokens !== null && maxTokens >= 256 && maxTokens <= 64000 ? maxTokens : null,
   };
 }
@@ -651,6 +656,11 @@ function normalizeCustomBaseUrl(value) {
  * @returns the exact messages endpoint.
  */
 function customMessagesUrl(baseUrl, protocol) {
+  if (protocol === 'openai-responses') {
+    if (/\/responses$/i.test(baseUrl)) return baseUrl;
+    if (/\/v1$/i.test(baseUrl)) return baseUrl + '/responses';
+    return baseUrl + '/v1/responses';
+  }
   if (protocol === 'anthropic') {
     if (/\/messages$/i.test(baseUrl)) return baseUrl;
     if (/\/v1$/i.test(baseUrl)) return baseUrl + '/messages';
@@ -747,11 +757,23 @@ function buildUpstreamBody(payload) {
 function buildUpstreamRequest(payload) {
   if (payload.endpoint === 'custom') {
     const messages = payload.messages.filter((message) => message.role !== 'latest_reminder');
-    const body =
-      payload.protocol === 'openai'
-        ? { model: payload.model, messages: toOpenAiMessages(messages), stream: true }
-        : { model: payload.model, messages, stream: true };
-    if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
+    let body;
+    if (payload.protocol === 'openai') {
+      body = { model: payload.model, messages: toOpenAiMessages(messages), stream: true };
+      if (payload.thinking === true) body.reasoning_effort = 'high';
+      if (payload.search === true) body.web_search_options = {};
+      if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
+    } else if (payload.protocol === 'openai-responses') {
+      body = { model: payload.model, input: toOpenAiMessages(messages), stream: true };
+      if (payload.thinking === true) body.reasoning = { effort: 'high' };
+      if (payload.search === true) body.tools = [{ type: 'web_search' }];
+      if (payload.maxTokens !== null) body.max_output_tokens = payload.maxTokens;
+    } else {
+      body = { model: payload.model, messages, stream: true, max_tokens: 8192 };
+      if (payload.thinking === true) body.thinking = { type: 'enabled', budget_tokens: 2048 };
+      if (payload.search === true) body.tools = [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }];
+      if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
+    }
     return { url: customMessagesUrl(payload.baseUrl, payload.protocol), protocol: payload.protocol, body };
   }
   return { url: DEEPSEEK_MESSAGES_URL, protocol: 'anthropic', body: buildUpstreamBody(payload) };
@@ -928,6 +950,207 @@ function openAiToAnthropicStream(upstreamBody) {
 }
 
 /**
+ * Rewrite one OpenAI Responses API SSE stream into the Anthropic event shape.
+ * @param upstreamBody - Responses API SSE body.
+ * @returns a fresh SSE stream.
+ */
+function responsesToAnthropicStream(upstreamBody) {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  return new ReadableStream({
+    async start(controller) {
+      const send = (event, payload) => {
+        controller.enqueue(encoder.encode('event: ' + event + '\ndata: ' + JSON.stringify(payload) + '\n\n'));
+      };
+      let index = 0;
+      let textIndex = -1;
+      let thinkIndex = -1;
+      let started = false;
+      let finished = false;
+      let failed = false;
+      let stopReason = 'end_turn';
+      let usage = null;
+      const start = () => {
+        if (started) return;
+        started = true;
+        send('message_start', { type: 'message_start', message: { usage: {} } });
+      };
+      const openBlock = (kind) => {
+        start();
+        const blockIndex = index++;
+        send('content_block_start', {
+          type: 'content_block_start',
+          index: blockIndex,
+          content_block: kind === 'text' ? { type: 'text', text: '' } : { type: 'thinking', thinking: '' },
+        });
+        return blockIndex;
+      };
+      const ensureText = () => {
+        if (textIndex === -1) textIndex = openBlock('text');
+        return textIndex;
+      };
+      const ensureThink = () => {
+        if (thinkIndex === -1) thinkIndex = openBlock('thinking');
+        return thinkIndex;
+      };
+      const closeBlocks = () => {
+        if (thinkIndex !== -1) send('content_block_stop', { type: 'content_block_stop', index: thinkIndex });
+        if (textIndex !== -1) send('content_block_stop', { type: 'content_block_stop', index: textIndex });
+        thinkIndex = -1;
+        textIndex = -1;
+      };
+      const emitText = (text) => {
+        if (typeof text !== 'string' || text === '') return;
+        const blockIndex = ensureText();
+        send('content_block_delta', {
+          type: 'content_block_delta',
+          index: blockIndex,
+          delta: { type: 'text_delta', text },
+        });
+      };
+      const emitThinking = (text) => {
+        if (typeof text !== 'string' || text === '') return;
+        const blockIndex = ensureThink();
+        send('content_block_delta', {
+          type: 'content_block_delta',
+          index: blockIndex,
+          delta: { type: 'thinking_delta', thinking: text },
+        });
+      };
+      const fail = (message) => {
+        send('error', { type: 'error', error: { message: String(message || 'upstream error').slice(0, 300) } });
+        failed = true;
+      };
+      const handle = (eventName, data) => {
+        if (data === '[DONE]') {
+          finished = true;
+          return;
+        }
+        let payload;
+        try {
+          payload = JSON.parse(data);
+        } catch (error) {
+          return;
+        }
+        if (payload === null || typeof payload !== 'object') return;
+        const type = typeof payload.type === 'string' ? payload.type : eventName;
+        if (type === 'error') {
+          const message =
+            typeof payload.message === 'string'
+              ? payload.message
+              : payload.error !== null && typeof payload.error === 'object' && typeof payload.error.message === 'string'
+                ? payload.error.message
+                : 'upstream error';
+          fail(message);
+          return;
+        }
+        if (type === 'response.failed') {
+          const error = payload.response !== null && typeof payload.response === 'object' ? payload.response.error : null;
+          fail(error !== null && typeof error === 'object' && typeof error.message === 'string' ? error.message : 'upstream error');
+          return;
+        }
+        if (type === 'response.created' || type === 'response.in_progress') {
+          start();
+          return;
+        }
+        if (type === 'response.completed') {
+          const response = payload.response !== null && typeof payload.response === 'object' ? payload.response : null;
+          if (response !== null && response.usage !== null && typeof response.usage === 'object') usage = response.usage;
+          finished = true;
+          return;
+        }
+        if (type === 'response.incomplete') {
+          const response = payload.response !== null && typeof payload.response === 'object' ? payload.response : null;
+          if (response !== null && response.usage !== null && typeof response.usage === 'object') usage = response.usage;
+          const details = response !== null && response.incomplete_details !== null && typeof response.incomplete_details === 'object' ? response.incomplete_details : null;
+          stopReason = details !== null && details.reason === 'max_output_tokens' ? 'max_tokens' : 'end_turn';
+          finished = true;
+          return;
+        }
+        if (type === 'response.output_text.delta') {
+          emitText(payload.delta);
+          return;
+        }
+        if (type === 'response.output_text.done') {
+          if (textIndex === -1) emitText(payload.text);
+          return;
+        }
+        if (type === 'response.refusal.delta') {
+          emitText(payload.delta);
+          return;
+        }
+        if (
+          type === 'response.reasoning_summary_text.delta' ||
+          type === 'response.reasoning_text.delta' ||
+          type === 'response.reasoning.delta'
+        ) {
+          emitThinking(payload.delta);
+          return;
+        }
+        if (type === 'response.reasoning_summary_text.done' || type === 'response.reasoning_text.done') {
+          if (thinkIndex === -1) emitThinking(payload.text);
+        }
+      };
+      try {
+        const reader = upstreamBody.getReader();
+        let buffer = '';
+        let eventName = '';
+        outer: while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newline;
+          while ((newline = buffer.indexOf('\n')) >= 0) {
+            let line = buffer.slice(0, newline);
+            buffer = buffer.slice(newline + 1);
+            if (line.endsWith('\r')) line = line.slice(0, -1);
+            if (line === '') {
+              eventName = '';
+              continue;
+            }
+            if (line.startsWith(':')) continue;
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim();
+              continue;
+            }
+            if (!line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (data === '') continue;
+            handle(eventName, data);
+            if (finished || failed) break outer;
+          }
+        }
+        if (!failed) {
+          start();
+          closeBlocks();
+          const payload = { type: 'message_delta', delta: { stop_reason: stopReason } };
+          if (usage !== null) {
+            payload.usage = {
+              input_tokens: Number.isFinite(usage.input_tokens) ? usage.input_tokens : 0,
+              output_tokens: Number.isFinite(usage.output_tokens) ? usage.output_tokens : 0,
+            };
+          }
+          send('message_delta', payload);
+          send('message_stop', { type: 'message_stop' });
+        }
+      } catch (error) {
+        try {
+          send('error', { type: 'error', error: { message: 'upstream stream failed' } });
+        } catch (cause) {
+          /* The client already closed the stream. */
+        }
+      } finally {
+        try {
+          controller.close();
+        } catch (cause) {
+          /* Already closed. */
+        }
+      }
+    },
+  });
+}
+
+/**
  * Map one upstream HTTP failure onto a stable Client-facing code.
  * @param status - upstream status.
  * @param text - upstream response text.
@@ -990,5 +1213,6 @@ export const __test = {
   customMessagesUrl,
   buildUpstreamRequest,
   openAiToAnthropicStream,
+  responsesToAnthropicStream,
   mapOpenAiStop,
 };

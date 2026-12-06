@@ -1036,7 +1036,7 @@ test('diagnostics contain selectors and no conversation text', () => {
   };
   const text = buildDiagnostics(page, { stage: 'handoff' });
   const parsed = JSON.parse(text);
-  assert.equal(parsed.version, '2.7.0');
+  assert.equal(parsed.version, '2.8.0');
   assert.equal(parsed.stage, 'handoff');
   assert.equal(parsed.selectors.composer, false);
   assert.equal(typeof parsed.selectorFallback, 'object');
@@ -2346,7 +2346,7 @@ test('update records are validated, persisted and published', () => {
   assert.equal(normalizeUpdateRecord(null), null);
   assert.equal(updateStatusOf(null), 'unchecked');
   assert.equal(updateStatusOf({ ok: true, version: '9.9.9', checkedAt: 1 }), 'available');
-  assert.equal(updateStatusOf({ ok: true, version: '2.7.0', checkedAt: 1 }), 'current');
+  assert.equal(updateStatusOf({ ok: true, version: '2.8.0', checkedAt: 1 }), 'current');
   assert.equal(updateStatusOf({ ok: false, version: '', checkedAt: 1 }), 'error');
 
   let notifications = 0;
@@ -3878,7 +3878,7 @@ test('custom endpoint key label explains the plugin key requirement', () => {
   );
 });
 
-test('ApiChat hides official-only toggles for a custom endpoint', () => {
+test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
   const previousWindow = globalThis.window;
   globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
   window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
@@ -3922,8 +3922,9 @@ test('ApiChat hides official-only toggles for a custom endpoint', () => {
     assert.match(flat, /relay-model/);
     assert.match(flat, /api\.placeholder/);
     assert.match(flat, /api\.customNotice/);
-    assert.equal(flat.includes('api.thinking'), false);
-    assert.equal(flat.includes('api.search'), false);
+    assert.match(flat, /api\.thinking/);
+    assert.match(flat, /api\.search/);
+    assert.match(flat, /dsh-dsc-api-toggle/);
   } finally {
     globalThis.window = previousWindow;
   }

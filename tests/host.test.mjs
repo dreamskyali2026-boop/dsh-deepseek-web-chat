@@ -18,6 +18,7 @@ const {
   customMessagesUrl,
   buildUpstreamRequest,
   openAiToAnthropicStream,
+  responsesToAnthropicStream,
   mapOpenAiStop,
   handleChatRequest,
   handleModelsRequest,
@@ -596,20 +597,20 @@ test('custom messages URLs follow the selected protocol', () => {
   assert.equal(customMessagesUrl('https://relay.example/messages', 'anthropic'), 'https://relay.example/messages');
 });
 
-test('custom payloads require a URL and never enable DeepSeek extensions', () => {
+test('custom payloads require a URL and keep thinking/search but not the title extension', () => {
   const payload = normalizeChatPayload(customChat());
   assert.equal(payload.endpoint, 'custom');
   assert.equal(payload.baseUrl, 'https://relay.example/v1');
   assert.equal(payload.protocol, 'openai');
-  assert.equal(payload.thinking, false);
-  assert.equal(payload.search, false);
+  assert.equal(payload.thinking, true);
+  assert.equal(payload.search, true);
   assert.equal(payload.title, false);
   assert.equal(normalizeChatPayload(customChat({ baseUrl: 'ftp://x.example' })), null);
   assert.equal(normalizeChatPayload(customChat({ protocol: 'anthropic' })).protocol, 'anthropic');
 });
 
 test('custom requests drop reminders and DeepSeek-only fields', () => {
-  const openai = buildUpstreamRequest(normalizeChatPayload(customChat()));
+  const openai = buildUpstreamRequest(normalizeChatPayload(customChat({ thinking: false, search: false })));
   assert.equal(openai.url, 'https://relay.example/v1/chat/completions');
   assert.equal(openai.protocol, 'openai');
   assert.deepEqual(openai.body, {
@@ -623,7 +624,9 @@ test('custom requests drop reminders and DeepSeek-only fields', () => {
   });
 
   const anthropic = buildUpstreamRequest(
-    normalizeChatPayload(customChat({ protocol: 'anthropic', baseUrl: 'https://relay.example' })),
+    normalizeChatPayload(
+      customChat({ protocol: 'anthropic', baseUrl: 'https://relay.example', thinking: false, search: false }),
+    ),
   );
   assert.equal(anthropic.url, 'https://relay.example/v1/messages');
   assert.equal('system' in anthropic.body, false);
@@ -631,6 +634,25 @@ test('custom requests drop reminders and DeepSeek-only fields', () => {
   assert.equal('tools' in anthropic.body, false);
   assert.equal('title' in anthropic.body, false);
   assert.equal(anthropic.body.messages.length, 3);
+  assert.equal(anthropic.body.max_tokens, 8192);
+});
+
+test('custom thinking and search map to each protocol fields', () => {
+  const openai = buildUpstreamRequest(normalizeChatPayload(customChat({ thinking: true, search: true })));
+  assert.equal(openai.body.reasoning_effort, 'high');
+  assert.deepEqual(openai.body.web_search_options, {});
+
+  const responses = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'openai-responses', thinking: true, search: true })),
+  );
+  assert.deepEqual(responses.body.reasoning, { effort: 'high' });
+  assert.deepEqual(responses.body.tools, [{ type: 'web_search' }]);
+
+  const anthropic = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'anthropic', thinking: true, search: true })),
+  );
+  assert.deepEqual(anthropic.body.thinking, { type: 'enabled', budget_tokens: 2048 });
+  assert.deepEqual(anthropic.body.tools, [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }]);
 });
 
 test('a custom endpoint never receives the shared DeepSeek key', async () => {
@@ -704,4 +726,137 @@ test('OpenAI SSE is rewritten into Anthropic events for the client', async () =>
   assert.equal(mapOpenAiStop('length'), 'max_tokens');
   assert.equal(mapOpenAiStop('content_filter'), 'refusal');
   assert.equal(mapOpenAiStop('stop'), 'end_turn');
+});
+
+/* ------------------------- Responses API protocol ------------------------- */
+
+test('Responses API URLs and bodies use /responses and input', () => {
+  assert.equal(customMessagesUrl('https://relay.example/v1', 'openai-responses'), 'https://relay.example/v1/responses');
+  assert.equal(customMessagesUrl('https://relay.example', 'openai-responses'), 'https://relay.example/v1/responses');
+  assert.equal(
+    customMessagesUrl('https://relay.example/responses', 'openai-responses'),
+    'https://relay.example/responses',
+  );
+  const payload = normalizeChatPayload(
+    customChat({ protocol: 'openai-responses', baseUrl: 'https://relay.example/v1', model: 'gpt-5', thinking: false, search: false }),
+  );
+  assert.equal(payload.protocol, 'openai-responses');
+  const spec = buildUpstreamRequest(payload);
+  assert.equal(spec.url, 'https://relay.example/v1/responses');
+  assert.equal(spec.protocol, 'openai-responses');
+  assert.deepEqual(spec.body, {
+    model: 'gpt-5',
+    input: [
+      { role: 'user', content: '你好' },
+      { role: 'assistant', content: '你好！' },
+      { role: 'user', content: '再说一次' },
+    ],
+    stream: true,
+  });
+});
+
+test('Responses API SSE is rewritten into Anthropic events', async () => {
+  const encoder = new TextEncoder();
+  const upstream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode('event: response.created\ndata: {"type":"response.created","response":{}}\n\n'));
+      controller.enqueue(
+        encoder.encode(
+          'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"想"}\n\n',
+        ),
+      );
+      controller.enqueue(
+        encoder.encode(
+          'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"你"}\n\n',
+        ),
+      );
+      controller.enqueue(
+        encoder.encode(
+          'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"好"}\n\n',
+        ),
+      );
+      controller.enqueue(
+        encoder.encode(
+          'event: response.completed\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":4,"output_tokens":2}}}\n\n',
+        ),
+      );
+      controller.close();
+    },
+  });
+  const frames = await readSseFrames(responsesToAnthropicStream(upstream));
+  assert.deepEqual(
+    frames.map((frame) => frame.data.type),
+    [
+      'message_start',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_start',
+      'content_block_delta',
+      'content_block_delta',
+      'content_block_stop',
+      'content_block_stop',
+      'message_delta',
+      'message_stop',
+    ],
+  );
+  assert.equal(frames[1].data.content_block.type, 'thinking');
+  assert.equal(frames[2].data.delta.thinking, '想');
+  assert.equal(frames[4].data.delta.text, '你');
+  assert.deepEqual(frames[8].data.usage, { input_tokens: 4, output_tokens: 2 });
+  assert.equal(frames[8].data.delta.stop_reason, 'end_turn');
+});
+
+test('Responses API incomplete streams map to max_tokens and failures to errors', async () => {
+  const encoder = new TextEncoder();
+  const incomplete = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode('event: response.output_text.done\ndata: {"type":"response.output_text.done","text":"截断"}\n\n'),
+      );
+      controller.enqueue(
+        encoder.encode(
+          'event: response.incomplete\ndata: {"type":"response.incomplete","response":{"usage":{"input_tokens":1,"output_tokens":3},"incomplete_details":{"reason":"max_output_tokens"}}}\n\n',
+        ),
+      );
+      controller.close();
+    },
+  });
+  const frames = await readSseFrames(responsesToAnthropicStream(incomplete));
+  const text = frames.find((frame) => frame.data.type === 'content_block_delta').data.delta.text;
+  assert.equal(text, '截断');
+  assert.equal(frames[frames.length - 2].data.delta.stop_reason, 'max_tokens');
+
+  const failed = new ReadableStream({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode('event: response.failed\ndata: {"type":"response.failed","response":{"error":{"message":"boom"}}}\n\n'),
+      );
+      controller.close();
+    },
+  });
+  const failedFrames = await readSseFrames(responsesToAnthropicStream(failed));
+  assert.equal(failedFrames[0].event, 'error');
+  assert.equal(failedFrames[0].data.error.message, 'boom');
+});
+
+test('Responses API requests use Bearer auth and the custom URL', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const credentials = keyStore({ 'dsh-deepseek-web-chat/api-key': { kind: 'api-key', key: 'sk-plugin' } });
+    const response = await handleChatRequest(
+      chatCtx(credentials),
+      chatPost(customChat({ protocol: 'openai-responses', baseUrl: 'https://relay.example/v1', model: 'gpt-5' })),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(captured.url, 'https://relay.example/v1/responses');
+    assert.equal(captured.init.headers.authorization, 'Bearer sk-plugin');
+    assert.equal(JSON.parse(captured.init.body).input.length, 3);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

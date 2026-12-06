@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '2.7.0';
+    const PLUGIN_VERSION = '2.8.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -530,7 +530,12 @@ window.__ModuleLoader__.load({
           if (url === '' || url.length > 500 || /[\s\u0000-\u001f\u007f]/.test(url)) return DEFAULT_SETTINGS.apiBaseUrl;
           return url;
         })(),
-        apiProtocol: raw.apiProtocol === 'anthropic' ? 'anthropic' : DEFAULT_SETTINGS.apiProtocol,
+        apiProtocol:
+          raw.apiProtocol === 'anthropic'
+            ? 'anthropic'
+            : raw.apiProtocol === 'openai-responses'
+              ? 'openai-responses'
+              : DEFAULT_SETTINGS.apiProtocol,
         apiCustomModels: typeof raw.apiCustomModels === 'string' ? raw.apiCustomModels.slice(0, 2000) : DEFAULT_SETTINGS.apiCustomModels,
         apiModel:
           raw.apiEndpoint === 'custom'
@@ -2172,9 +2177,12 @@ window.__ModuleLoader__.load({
       'settings.apiBaseUrlHint': '例如 https://relay.example/v1；协议与路径按下面的选择拼接，只允许 http(s)。',
       'settings.apiBaseUrlPlaceholder': 'https://your-gateway/v1',
       'settings.apiProtocol': '协议',
-      'settings.apiProtocolHint': '中转站通常用 OpenAI 兼容；自建 Anthropic 兼容服务选另一个。',
+      'settings.apiProtocolHint': '中转站常用 OpenAI Chat Completions 或 Responses；自建 Anthropic 兼容服务选另一个。',
       'settings.apiProtocol.openai': 'OpenAI 兼容（/chat/completions）',
+      'settings.apiProtocol.responses': 'OpenAI Responses（/v1/responses）',
       'settings.apiProtocol.anthropic': 'Anthropic 兼容（/v1/messages）',
+      'settings.apiCustomTogglesHint':
+        '自定义模式下：深度思考按协议发送 reasoning 参数，搜索按协议声明对应工具；端点不支持时会返回错误。',
       'settings.apiModelCustom': '当前模型',
       'settings.apiModelCustomHint': '发给自定义服务的模型 id，例如 deepseek-chat 或 gpt-4o-mini。',
       'settings.apiModelList': '可选模型列表',
@@ -2744,9 +2752,12 @@ window.__ModuleLoader__.load({
       'settings.apiBaseUrlPlaceholder': 'https://your-gateway/v1',
       'settings.apiProtocol': 'Protocol',
       'settings.apiProtocolHint':
-        'Relays usually speak OpenAI-compatible; pick the other one for an Anthropic-compatible service.',
+        'Relays usually speak OpenAI Chat Completions or Responses; pick the other one for an Anthropic-compatible service.',
       'settings.apiProtocol.openai': 'OpenAI-compatible (/chat/completions)',
+      'settings.apiProtocol.responses': 'OpenAI Responses (/v1/responses)',
       'settings.apiProtocol.anthropic': 'Anthropic-compatible (/v1/messages)',
+      'settings.apiCustomTogglesHint':
+        'Custom mode maps Deep Think to the protocol reasoning parameter and Search to its tool declaration; an endpoint that does not support them returns an error.',
       'settings.apiModelCustom': 'Current model',
       'settings.apiModelCustomHint': 'Model id sent to the custom service, such as deepseek-chat or gpt-4o-mini.',
       'settings.apiModelList': 'Selectable models',
@@ -5776,8 +5787,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           model: effectiveModel,
           endpoint: customEndpoint ? 'custom' : 'official',
           ...(customEndpoint ? { baseUrl: settings.apiBaseUrl, protocol: settings.apiProtocol } : {}),
-          thinking: !customEndpoint && settings.apiThinking === true,
-          search: !customEndpoint && settings.apiSearch === true,
+          thinking: settings.apiThinking === true,
+          search: settings.apiSearch === true,
           title: !customEndpoint && settings.apiAutoTitle === true && updatedSession.title === '',
           messages: buildApiMessages({ messages: history }, question, {
             turns: settings.apiHistoryTurns,
@@ -5998,35 +6009,28 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             },
             modelOptions.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
           ),
-          customEndpoint
-            ? null
-            : h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-dsc-api-toggle',
-                  'aria-pressed': settings.apiThinking === true,
-                  title: t('settings.apiThinkingHint'),
-                  onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
-                },
-                t('api.thinking'),
-              ),
-          customEndpoint
-            ? null
-            : h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-dsc-api-toggle',
-                  'aria-pressed': settings.apiSearch === true,
-                  title: t('settings.apiSearchHint'),
-                  onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
-                },
-                t('api.search'),
-              ),
-          customEndpoint
-            ? h('span', { className: 'dsh-dsc-api-meta' }, t('settings.apiEndpoint.custom'))
-            : null,
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-dsc-api-toggle',
+              'aria-pressed': settings.apiThinking === true,
+              title: t('settings.apiThinkingHint'),
+              onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
+            },
+            t('api.thinking'),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-dsc-api-toggle',
+              'aria-pressed': settings.apiSearch === true,
+              title: t('settings.apiSearchHint'),
+              onClick: () => updateSetting('apiSearch', settings.apiSearch !== true),
+            },
+            t('api.search'),
+          ),
         ),
         keyBanner !== null
           ? h(
@@ -12334,10 +12338,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                                 onChange: (event) =>
                                   updateSetting(
                                     'apiProtocol',
-                                    event.target.value === 'anthropic' ? 'anthropic' : 'openai',
+                                    event.target.value === 'anthropic'
+                                      ? 'anthropic'
+                                      : event.target.value === 'openai-responses'
+                                        ? 'openai-responses'
+                                        : 'openai',
                                   ),
                               },
                               h('option', { value: 'openai' }, t('settings.apiProtocol.openai')),
+                              h('option', { value: 'openai-responses' }, t('settings.apiProtocol.responses')),
                               h('option', { value: 'anthropic' }, t('settings.apiProtocol.anthropic')),
                             ),
                           ),
@@ -12385,10 +12394,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                               API_MODELS.map((model) => h('option', { key: model.id, value: model.id }, model.name)),
                             ),
                           ),
-                          settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
-                          settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
                           settingsCheck('apiAutoTitle', 'settings.apiAutoTitle', null),
                         ),
+                    settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
+                    settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
+                    settings.apiEndpoint === 'custom'
+                      ? h('p', { className: 'dsh-dsc-text' }, t('settings.apiCustomTogglesHint'))
+                      : null,
                     settingsCheck('apiShowReasoning', 'settings.apiShowReasoning', null),
                     settingsRow(
                       'settings.apiHistoryTurns',
