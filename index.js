@@ -29,6 +29,9 @@ const CHAT_ROUTE_PATH = '/api/deepseek-web-chat.chat';
 const MODELS_ROUTE_PATH = '/api/deepseek-web-chat.models';
 const KEY_ROUTE_PATH = '/api/deepseek-web-chat.key';
 const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
+const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
+/** Host half version; compared with the Client half so a stale Host is detectable. */
+const HOST_VERSION = '3.4.0';
 /** Official API origin and the Anthropic-compatible Messages endpoint. */
 const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com';
 const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
@@ -115,6 +118,16 @@ export function apply(ctx) {
         fetch: (request) => handleProvidersRequest(ctx, request),
       }),
     'deepseek-web-chat: api providers route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: INFO_ROUTE_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: () => handleInfoRequest(),
+      }),
+    'deepseek-web-chat: info route',
   );
 }
 
@@ -508,6 +521,15 @@ async function writeProviderList(credentials, list) {
     kind: 'grant',
     payload: { version: 1, providers: list },
   }));
+}
+
+/**
+ * Report the Host half version. The Client half compares it with its own
+ * version, so a Host that was not restarted after an upgrade is visible.
+ * @returns `{ ok, version }`.
+ */
+function handleInfoRequest() {
+  return Response.json({ ok: true, version: HOST_VERSION }, { headers: { 'cache-control': 'no-store' } });
 }
 
 /**
@@ -1504,6 +1526,9 @@ export const __test = {
   sanitizeProviderRow,
   handleProvidersRequest,
   PROVIDERS_ROUTE_PATH,
+  handleInfoRequest,
+  INFO_ROUTE_PATH,
+  HOST_VERSION,
   PLUGIN_KEY_RECORD,
   normalizeCustomBaseUrl,
   customMessagesUrl,

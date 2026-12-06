@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { apply, assistantText, findAssistantMessage, __test } from '../index.js';
 
@@ -25,6 +26,8 @@ const {
   handleModelsRequest,
   handleKeyRequest,
   handleProvidersRequest,
+  handleInfoRequest,
+  HOST_VERSION,
 } = __test;
 
 function createHost(sessionQuery) {
@@ -82,10 +85,10 @@ function queryFor(events, extras = {}) {
 
 test('host apply registers the authenticated routes once', () => {
   const { routes, effects } = createHost(undefined);
-  assert.equal(routes.length, 5);
+  assert.equal(routes.length, 6);
   assert.deepEqual(
     routes.map((route) => route.path),
-    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH, __test.PROVIDERS_ROUTE_PATH],
+    ['/api/deepseek-web-chat.message', CHAT_ROUTE_PATH, MODELS_ROUTE_PATH, KEY_ROUTE_PATH, __test.PROVIDERS_ROUTE_PATH, __test.INFO_ROUTE_PATH],
   );
   assert.deepEqual(routes[0].methods, ['POST']);
   assert.equal(routes[0].requestBody, 'buffered');
@@ -99,6 +102,7 @@ test('host apply registers the authenticated routes once', () => {
     'deepseek-web-chat: api models route',
     'deepseek-web-chat: api key route',
     'deepseek-web-chat: api providers route',
+    'deepseek-web-chat: info route',
   ]);
 });
 
@@ -1090,4 +1094,23 @@ test('a custom provider request carries the client system note per protocol', ()
   });
   assert.equal(payload.system, '');
   assert.equal(normalizeChatPayload({ model: 'deepseek-flash', messages: [{ role: 'user', content: 'hi' }], system: '  ok  ' }).system, 'ok');
+});
+
+test('info route reports the Host version and matches package.json', async () => {
+  const response = handleInfoRequest();
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.version, HOST_VERSION);
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(HOST_VERSION, pkg.version);
+});
+
+test('host rejects an overlong system note', () => {
+  const payload = normalizeChatPayload({
+    model: 'deepseek-flash',
+    messages: [{ role: 'user', content: 'hi' }],
+    system: '好'.repeat(2001),
+  });
+  assert.equal(payload.system, '');
 });

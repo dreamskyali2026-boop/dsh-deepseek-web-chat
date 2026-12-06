@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.3.0';
+    const PLUGIN_VERSION = '3.4.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
     const API_MODELS_ROUTE = 'api/deepseek-web-chat.models';
     const API_KEY_ROUTE = 'api/deepseek-web-chat.key';
     const API_PROVIDERS_ROUTE = 'api/deepseek-web-chat.providers';
+    const API_INFO_ROUTE = 'api/deepseek-web-chat.info';
     const API_MODELS = Object.freeze([
       Object.freeze({ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }),
       Object.freeze({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }),
@@ -2229,6 +2230,8 @@ window.__ModuleLoader__.load({
       'settings.apiProviderFailed': '保存失败：{message}',
       'settings.apiProvider.migrated': '已把原来的自定义地址转成供应商，请确认并补填 Key。',
       'api.providerLoading': '正在读取供应商…',
+      'api.hostMissing': 'Harness 主进程里的插件还是旧版（没有版本接口），请完全退出并重开 Harness，日期与搜索修复才会生效。',
+      'api.hostMismatch': '插件主进程 v{host} 与面板 v{client} 不一致，请完全退出并重开 Harness。',
       'api.error.providerKeyMissing': '这个供应商还没有保存 API Key，请到设置 → API 聊天 → 供应商里填写。',
       'api.error.unknownProvider': '供应商不存在，可能已被删除，请重新选择。',
       'api.providerNotice': '自定义供应商：计费与额度按该服务的规则。',
@@ -2852,6 +2855,8 @@ window.__ModuleLoader__.load({
       'settings.apiProviderFailed': 'Could not save: {message}',
       'settings.apiProvider.migrated': 'The previous custom endpoint became a provider; review it and add its key.',
       'api.providerLoading': 'Loading providers…',
+      'api.hostMissing': 'The plugin inside the Harness main process is still an older build (no version route). Fully quit and reopen Harness so the date and search fixes apply.',
+      'api.hostMismatch': 'Plugin host v{host} and panel v{client} differ. Fully quit and reopen Harness.',
       'api.error.providerKeyMissing': 'This provider has no API key yet. Add it in Settings → API chat → Provider.',
       'api.error.unknownProvider': 'That provider no longer exists. Pick another one.',
       'api.providerNotice': 'Custom provider: billing and quota follow that service.',
@@ -6586,6 +6591,38 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return { providers: result.providers, id: created.id };
     }
 
+    /**
+     * Ask the Host half for its version.
+     * @returns `{ state: 'ok', version }`, `{ state: 'missing' }` (older Host) or `{ state: 'error' }`.
+     */
+    async function fetchHostInfo() {
+      if (typeof fetch !== 'function') return { state: 'error' };
+      try {
+        const response = await fetch(apiRouteUrl(API_INFO_ROUTE), { credentials: 'same-origin' });
+        if (response.status === 404) return { state: 'missing' };
+        if (!response.ok) return { state: 'error' };
+        const body = await response.json().catch(() => null);
+        if (body === null || typeof body !== 'object' || body.ok !== true || typeof body.version !== 'string') {
+          return { state: 'missing' };
+        }
+        return { state: 'ok', version: body.version };
+      } catch (error) {
+        return { state: 'error' };
+      }
+    }
+
+    /**
+     * @returns null when the Host matches, otherwise the notice key/params.
+     */
+    function apiHostNotice(info, clientVersion) {
+      if (info === null || info === undefined) return null;
+      if (info.state === 'missing') return { key: 'api.hostMissing' };
+      if (info.state === 'ok' && info.version !== clientVersion) {
+        return { key: 'api.hostMismatch', params: { host: info.version, client: clientVersion } };
+      }
+      return null;
+    }
+
     /** @returns the provider with this id, or null for the built-in route. */
     function apiProviderById(providers, id) {
       if (id === 'official') return { id: 'official', name: '', builtin: true, models: [] };
@@ -6737,6 +6774,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const frameRef = React.useRef(0);
       const pendingRef = React.useRef(null);
       const locale = typeof navigator !== 'undefined' && /^zh/i.test(navigator.language) ? 'zh' : 'en';
+      const [hostInfo, setHostInfo] = React.useState(null);
       const [pickerOpen, setPickerOpen] = React.useState(false);
       const [pickerQuery, setPickerQuery] = React.useState('');
       const pickerRef = React.useRef(null);
@@ -6781,12 +6819,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         let cancelled = false;
         void (async () => {
           const official = settings.apiProviderId === 'official';
-          const [key, rows] = await Promise.all([
+          const [key, rows, info] = await Promise.all([
             fetchApiKeyState(),
             official ? fetchApiModels() : Promise.resolve([]),
+            fetchHostInfo(),
           ]);
           if (cancelled) return;
           setKeyState(key);
+          setHostInfo(info);
           if (rows.length > 0) {
             const merged = rows.slice();
             for (const model of API_MODELS) {
@@ -7174,6 +7214,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             : !customEndpoint && keyState !== null && keyState.configured === false
               ? t('api.error.keyMissing')
               : null;
+      const hostNotice = apiHostNotice(hostInfo, PLUGIN_VERSION);
       const providerBanner = providerPending
         ? t('api.providerLoading')
         : providerUnknown
@@ -7327,6 +7368,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       );
 
       const notes = [];
+      if (hostNotice !== null) {
+        notes.push(
+          h('div', { key: 'host', className: 'dsh-dsc-api-note' }, t(hostNotice.key, hostNotice.params || {})),
+        );
+      }
       if (providerBanner !== null) {
         notes.push(h('div', { key: 'provider', className: 'dsh-dsc-api-note' }, providerBanner));
       }
@@ -16246,6 +16292,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiErrorFromResponse,
         apiErrorLabel,
         apiKeySourceLabel,
+        fetchHostInfo,
+        apiHostNotice,
         apiModelGroups,
         filterApiModelGroups,
         apiGroupSessions,
