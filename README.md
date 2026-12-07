@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.10.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.11.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -15,7 +15,7 @@
 1. 安装后，左侧栏会出现一个 DeepSeek 鲸鱼图标，位于「插件」和「自动化任务」之间；有未读回复时会显示红点数字。
 2. 点击图标，会在主内容区打开 DeepSeek 网页聊天面板（不是单独的浮窗）。首次打开会显示三步引导。
 3. 点击面板左上角的返回箭头、左侧栏的其他面板或会话即可离开；聊天页面会继续保持挂载，再次点击图标即可回到原来的对话。
-4. 面板顶部提供「返回对话」「接力」「并排显示」「设置」「刷新」「在浏览器中打开」；标题会跟随 DeepSeek 当前会话。
+4. 面板顶部提供「返回对话」「接力」「并排显示」「设置」「刷新」「在浏览器中打开」，标题旁的`网页 / API`胶囊可以在 DeepSeek 网页聊天与 API 聊天之间直接切换；标题会跟随 DeepSeek 当前会话。
 5. 快捷键：`Ctrl/⌘+Shift+D` 打开/关闭面板；`Ctrl/⌘+Shift+E` 直接进入接力预览；`Ctrl/⌘+Shift+Space` 打开/关闭 Quick Ask 紧凑小窗；`Ctrl/⌘+Shift+H` 切到防投屏画面（再按一次或 `Esc` 返回）；在任意 Harness 输入框输入 `/deepseek` 打开面板，`/deepseek-ask` 打开小窗。`Esc` 逐层关闭弹层/小窗/停靠——焦点在 DeepSeek 网页内时同样有效（页面自身对话框内的 Esc 仍交给页面处理）。
 
 ### Quick Ask 紧凑小窗
@@ -29,7 +29,7 @@
 网页版额度用尽时，可以把面板切到 DeepSeek 官方 API 聊天，不消耗网页额度：
 
 1. 先确保 **设置 → 模型 → DeepSeek** 卡片里已保存 API Key（官方默认使用它）；也可以在面板设置的「API 聊天」里保存一份**插件自己的 Key**，作为官方 Key 被拒（401）时的备用。两者都存本机 Harness 凭据，不显示明文。
-2. 打开 DeepSeek 面板 → 顶栏齿轮 → **聊天来源** 选 **API（DeepSeek 官方）**。
+2. 打开 DeepSeek 面板，点标题旁的 **API**（或 顶栏齿轮 → **聊天来源** → **API 聊天**）；两种入口写的是同一个设置，切换不会关闭网页。
 3. 面板会换成 API 会话界面：可切换 `deepseek-flash` / `deepseek-v4-pro`，开关「深度思考」和「搜索」，支持流式输出、停止、失败重试，以及会随对话更新的会话标题；对话保存在本机。
 
 要点：
@@ -47,6 +47,7 @@
 - **自定义供应商会带日期**：每次请求都会附带一条系统说明（当前日期、星期、时区），避免模型猜错日期、拿旧搜索结果当实时信息；官方走 `latest_reminder`，自定义走 `system` / `instructions` / 首条 system 消息。
 - **联网搜索取决于供应商**：插件会按协议发送服务端搜索工具（OpenAI 兼容 `web_search_options`、Responses `tools.web_search`、Anthropic `deepseek_web_search`），但网关若不在该路由执行工具，就会静默忽略。CVTE 的 `token.cvte.com` 只有 Anthropic 兼容（`/v1/messages`）会真正执行搜索，OpenAI 兼容路由会丢弃 `tools`。
 - 自定义供应商同样保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions，开 `high` / 关 `none`）、`reasoning.effort`（Responses，开 `high` / 关 `none`）、`thinking.type`（Anthropic，开 `enabled` / 关 `disabled`）；**关闭时会把「不思考」明确写进请求**，因为 `token.cvte.com` 这类网关默认开启推理，省略字段并不等于关闭。搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错。
+- **聊天来源开关（V3.11.0）**：面板顶栏标题旁新增 `网页 | API` 胶囊，当前来源是高亮的那一段；点另一段立即切换，和设置里的「聊天来源」是同一个值（刷新、重启后保留）。网页模式切走时只是隐藏，登录态和会话都在，切回来无需重新登录。并排浮窗与 Quick Ask 小窗的顶栏太窄，胶囊在那里隐藏，用齿轮里的「聊天来源」切换，避免挤出操作按钮。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
 - 官方 Key 的优先级是 **Harness 的 `DEEPSEEK_API_KEY` → 插件 Key**；官方返回 401 时 Host 会自动用插件 Key 再试一次。自定义 Key 留空不影响官方；设置里会显示当前用的是哪一份。
@@ -226,7 +227,7 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 - `package.json`：bundle 与客户端模块清单
 - `cordis.patch.yml`：向 profile 插入插件行
 - `index.js`：Host 半：`POST /api/deepseek-web-chat.message`（读取指定 assistant 消息的可见文本块）、`POST /api/deepseek-web-chat.chat`（API 聊天 SSE 代理，支持官方/自定义、OpenAI/Anthropic 两种协议）、`GET /api/deepseek-web-chat.models` / `GET+POST .key`（模型目录与 Key 状态/写入）
-- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话、分时段欢迎语）、版本与更新检查、通知、诊断
+- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话、分时段欢迎语）、顶栏聊天来源切换、版本与更新检查、通知、诊断
 - `tests/pure.test.mjs`：纯函数与渲染单测（接力范围、格式化、摘要、模板、hash、设置、历史、体检与打码、来源清洗、诊断、guest 探针、token 估算、复核提示词与队列、SemVer 与更新检查、Quick Ask 几何与提问条、新对话填入重试、桌宠等级/连续天数/成就、防投屏日志、欢迎语时段与中英字典）
 - `LICENSE`：MIT 许可证
 - `tests/host.test.mjs`：Host 半单测（路由注册、消息提取、截断、错误码、观察租约释放、API 信封校验、上游组装、错误映射、模型目录与 Key 状态）
@@ -244,7 +245,7 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 npm test
 ```
 
-单测通过 Node 内置测试运行器加载 `client.js` 的 `__test` 导出，不需要启动 Harness。GitHub Actions 会在 push / PR 时用 Node 22 与 24 两个版本运行 `npm run check` 与 `npm test`（当前 123 个用例）。
+单测通过 Node 内置测试运行器加载 `client.js` 的 `__test` 导出，不需要启动 Harness。GitHub Actions 会在 push / PR 时用 Node 22 与 24 两个版本运行 `npm run check` 与 `npm test`（当前 199 个用例）。
 
 只改 `client.js` 时，刷新 Harness 页面即可加载新代码；改动 `index.js`（Host 半、认证路由）需要重启 Harness。
 

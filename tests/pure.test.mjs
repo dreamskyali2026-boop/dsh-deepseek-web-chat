@@ -1323,6 +1323,48 @@ test('embedded bar CSS derives its height from the measured variable', () => {
   assert.match(quick[0], /height:\s*44px/);
 });
 
+test('the chat source switch sits right after the title and writes chatSource', () => {
+  const bar = source.slice(
+    source.indexOf("className: 'dsh-dsc-bar'"),
+    source.indexOf("className: 'dsh-dsc-body'"),
+  );
+  assert.ok(bar.length > 0, 'panel bar markup found');
+  const titleAt = bar.indexOf("className: 'dsh-dsc-title'");
+  const switchAt = bar.indexOf("className: 'dsh-dsc-source'");
+  const authAt = bar.indexOf('apiMode ? null : authNode');
+  assert.ok(titleAt >= 0, 'title rendered in the bar');
+  assert.ok(switchAt > titleAt, 'switch follows the title');
+  assert.ok(authAt > switchAt, 'switch precedes the auth badge');
+  // Both segments persist the same setting the settings modal uses.
+  assert.match(bar, /updateSetting\('chatSource', 'web'\)/);
+  assert.match(bar, /updateSetting\('chatSource', 'api'\)/);
+  // The narrow docked and Quick Ask headers hide it instead of clipping icons.
+  const compact = source.match(
+    /\.dsh-dsc-panel-docked \.dsh-dsc-source,\s*\.dsh-dsc-panel-quick \.dsh-dsc-source\s*\{([^}]*)\}/,
+  );
+  assert.ok(compact !== null, 'compact popover rule exists');
+  assert.match(compact[1], /display:\s*none/);
+  // Active segment is a raised pill, not the bar fill, so it stays readable in dark mode.
+  const active = source.match(/\.dsh-dsc-source-option\.is-active\s*\{([^}]*)\}/);
+  assert.ok(active !== null, 'active option rule exists');
+  assert.match(active[1], /background:\s*var\(--dsw-alias-bg-layer-3\)/);
+});
+
+test('both locales define the chat source switch copy', () => {
+  for (const key of [
+    'source.group',
+    'source.web',
+    'source.api',
+    'source.toWeb',
+    'source.toApi',
+    'source.webCurrent',
+    'source.apiCurrent',
+  ]) {
+    const definitions = source.match(new RegExp("'" + key.replace(/\./g, '\\.') + "':", 'g'));
+    assert.ok(definitions !== null && definitions.length === 2, key + ' defined in zh and en');
+  }
+});
+
 test('dock geometry clamps width and honors the saved ratio', () => {
   const previous = globalThis.window;
   globalThis.window = { ...previous, innerWidth: 1600, innerHeight: 900 };

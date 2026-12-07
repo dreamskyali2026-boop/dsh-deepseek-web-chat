@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.10.0';
+    const PLUGIN_VERSION = '3.11.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2322,6 +2322,13 @@ window.__ModuleLoader__.load({
       'settings.chatSourceHint': '网页版加载 chat.deepseek.com；API 聊天用下面的供应商。切换不会关闭网页，切回来无需重新登录。',
       'settings.chatSourceWeb': '网页版（chat.deepseek.com）',
       'settings.chatSourceApi': 'API 聊天',
+      'source.group': '聊天来源',
+      'source.web': '网页',
+      'source.api': 'API',
+      'source.toWeb': '切换到 DeepSeek 网页聊天（登录态保留）',
+      'source.toApi': '切换到 API 聊天（按 token 计费）',
+      'source.webCurrent': '当前：DeepSeek 网页聊天',
+      'source.apiCurrent': '当前：API 聊天',
       'settings.apiModel': '模型',
       'settings.apiThinking': '深度思考（DeepThink）',
       'settings.apiThinkingHint': '开启后先思考再回答，速度稍慢；与网页版开关一致。',
@@ -2964,6 +2971,13 @@ window.__ModuleLoader__.load({
         'Web loads chat.deepseek.com; API chat uses the provider below. Switching does not close the page, so switching back needs no new sign-in.',
       'settings.chatSourceWeb': 'Web (chat.deepseek.com)',
       'settings.chatSourceApi': 'API chat',
+      'source.group': 'Chat source',
+      'source.web': 'Web',
+      'source.api': 'API',
+      'source.toWeb': 'Switch to DeepSeek Web Chat (keeps you signed in)',
+      'source.toApi': 'Switch to API chat (billed per token)',
+      'source.webCurrent': 'Current: DeepSeek Web Chat',
+      'source.apiCurrent': 'Current: API chat',
       'settings.apiModel': 'Model',
       'settings.apiThinking': 'DeepThink',
       'settings.apiThinkingHint':
@@ -3326,6 +3340,55 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Chat source: the one place that switches the panel between the DeepSeek
+ * page and the API transcript. It sits right after the title, where the
+ * header already tells the user which surface they are looking at. */
+.dsh-dsc-source {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 2px;
+  border-radius: 100px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-source-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 100px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition-property: color, background-color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: ease;
+}
+.dsh-dsc-source-option:hover {
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-source-option.is-active {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-3);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.16),
+    0 0 0 0.5px var(--dsw-alias-border-l2);
+}
+.dsh-dsc-source-option:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
 .dsh-dsc-spacer { flex: 1 1 auto; }
 .dsh-dsc-action {
   width: 28px;
@@ -3671,6 +3734,13 @@ window.__ModuleLoader__.load({
 }
 .dsh-dsc-panel-docked .dsh-dsc-title,
 .dsh-dsc-panel-docked .dsh-dsc-auth > span:last-child {
+  display: none;
+}
+/* The docked and Quick Ask headers have no room for a 13px title, let alone
+ * an 84px switch: both are width-constrained popovers. Their compact chrome
+ * keeps the action icons intact; the source switch lives in settings there. */
+.dsh-dsc-panel-docked .dsh-dsc-source,
+.dsh-dsc-panel-quick .dsh-dsc-source {
   display: none;
 }
 .dsh-dsc-action[data-active='true'] {
@@ -4827,6 +4897,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     transition: none !important;
   }
   .dsh-dsc-boss-cursor { animation: none; }
+  .dsh-dsc-source-option { transition: none; }
 }
 
 /* ---------------- API chat, DeepSeek web shell (V4) ---------------- */
@@ -16981,6 +17052,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 ),
             h('span', { className: 'dsh-dsc-brand' }, h(ChatGlyph, { size: 18 })),
             h('span', { className: 'dsh-dsc-title' }, apiMode ? t('settings.api') : ui.title !== '' ? ui.title : t('web.title')),
+            h(
+              'div',
+              { className: 'dsh-dsc-source', role: 'group', 'aria-label': t('source.group') },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-source-option' + (apiMode ? '' : ' is-active'),
+                  'aria-pressed': apiMode ? 'false' : 'true',
+                  title: apiMode ? t('source.toWeb') : t('source.webCurrent'),
+                  onClick: () => {
+                    if (apiMode) updateSetting('chatSource', 'web');
+                  },
+                },
+                t('source.web'),
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-source-option' + (apiMode ? ' is-active' : ''),
+                  'aria-pressed': apiMode ? 'true' : 'false',
+                  title: apiMode ? t('source.apiCurrent') : t('source.toApi'),
+                  onClick: () => {
+                    if (!apiMode) updateSetting('chatSource', 'api');
+                  },
+                },
+                t('source.api'),
+              ),
+            ),
             apiMode ? null : authNode,
             apiMode ? null : progressNode,
             h('span', { className: 'dsh-dsc-spacer' }),
