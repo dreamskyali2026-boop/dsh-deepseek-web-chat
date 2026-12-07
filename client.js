@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.6.0';
+    const PLUGIN_VERSION = '3.7.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -1688,6 +1688,152 @@ window.__ModuleLoader__.load({
     }
     const WHALE_PATH = 'M48.8354 10.0479C48.3232 9.79199 48.1025 10.2798 47.8032 10.5278C47.7007 10.6079 47.6143 10.7119 47.5273 10.8076C46.7793 11.624 45.9048 12.1597 44.7622 12.0957C43.0923 12 41.666 12.5356 40.4058 13.8398C40.1377 12.2319 39.2476 11.272 37.8926 10.6558C37.1836 10.3359 36.4668 10.0156 35.9702 9.31982C35.6235 8.82373 35.5293 8.27197 35.356 7.72754C35.2456 7.3999 35.1353 7.06396 34.7651 7.00781C34.3633 6.94385 34.2056 7.2876 34.0479 7.57568C33.418 8.75195 33.1733 10.0479 33.1973 11.3599C33.2524 14.312 34.4736 16.6641 36.8999 18.3359C37.1758 18.5278 37.2466 18.7197 37.1597 19C36.9946 19.5757 36.7974 20.1357 36.624 20.7119C36.5137 21.0801 36.3486 21.1597 35.9624 21C34.6309 20.4321 33.481 19.5918 32.4644 18.5757C30.7393 16.8721 29.1792 14.9917 27.2334 13.52C26.7764 13.1758 26.3193 12.856 25.8467 12.5518C23.8618 10.584 26.1069 8.96777 26.627 8.77588C27.1704 8.57568 26.8159 7.8877 25.0591 7.896C23.3022 7.90381 21.6953 8.50391 19.647 9.30371C19.3477 9.42383 19.0322 9.51172 18.7095 9.58398C16.8501 9.22363 14.9199 9.14355 12.9033 9.37598C9.10596 9.80762 6.07275 11.6396 3.84326 14.7681C1.16455 18.5278 0.53418 22.7998 1.30664 27.2559C2.11768 31.9521 4.46582 35.8398 8.07373 38.8799C11.8159 42.0322 16.1255 43.5762 21.041 43.2803C24.0269 43.104 27.3516 42.6963 31.1016 39.4561C32.0469 39.936 33.0396 40.1279 34.686 40.272C35.9546 40.3921 37.1758 40.208 38.1211 40.0078C39.6021 39.688 39.4995 38.2881 38.9639 38.0322C34.623 35.9678 35.5762 36.8081 34.71 36.1279C36.9155 33.4639 40.2402 30.6958 41.54 21.728C41.6426 21.0161 41.5557 20.5679 41.54 19.9917C41.5322 19.6396 41.6108 19.5039 42.0049 19.4639C43.0923 19.3359 44.1479 19.0317 45.1167 18.4878C47.9292 16.9199 49.064 14.3438 49.3315 11.2559C49.3711 10.7837 49.3237 10.2959 48.8354 10.0479ZM24.3262 37.8398C20.1196 34.4639 18.0791 33.3521 17.2358 33.3999C16.4482 33.4482 16.5898 34.3682 16.7632 34.9678C16.9443 35.5601 17.1812 35.9683 17.5117 36.4878C17.7402 36.832 17.8979 37.3442 17.2832 37.728C15.9282 38.584 13.5728 37.4399 13.4624 37.3838C10.7207 35.7358 8.42822 33.5601 6.81348 30.584C5.25342 27.7197 4.34766 24.6479 4.19775 21.3677C4.1582 20.5757 4.38672 20.2959 5.15869 20.1519C6.17529 19.96 7.22314 19.9199 8.23926 20.0718C12.5327 20.7119 16.1885 22.6719 19.2529 25.7759C21.002 27.5439 22.3252 29.6558 23.6885 31.7202C25.1377 33.9121 26.6978 36 28.6831 37.7119C29.3843 38.312 29.9434 38.7681 30.479 39.104C28.8643 39.2881 26.1699 39.3281 24.3262 37.8398ZM26.3433 24.6001C26.3433 24.248 26.6191 23.9678 26.9658 23.9678C27.0444 23.9678 27.1152 23.9839 27.1782 24.0078C27.2651 24.04 27.3438 24.0879 27.4067 24.1602C27.5171 24.272 27.5801 24.4321 27.5801 24.6001C27.5801 24.9521 27.3042 25.2319 26.9575 25.2319C26.6108 25.2319 26.3433 24.9521 26.3433 24.6001ZM32.6064 27.8799C32.2046 28.0479 31.8027 28.1919 31.4165 28.208C30.8179 28.2397 30.1641 27.9922 29.8096 27.688C29.2583 27.2158 28.8643 26.9521 28.6987 26.1279C28.6279 25.7759 28.6675 25.2319 28.7305 24.9199C28.8721 24.248 28.7144 23.8159 28.2495 23.4238C27.8716 23.104 27.3911 23.0161 26.8633 23.0161C26.666 23.0161 26.4849 22.9277 26.3511 22.856C26.1304 22.7441 25.9492 22.4639 26.1226 22.1201C26.1777 22.0078 26.4458 21.7358 26.5088 21.688C27.2256 21.272 28.0527 21.4077 28.8169 21.7197C29.5259 22.0161 30.0615 22.5601 30.834 23.3281C31.6216 24.2559 31.7632 24.5117 32.2124 25.208C32.5669 25.752 32.8901 26.312 33.1104 26.9521C33.2446 27.3521 33.0713 27.6802 32.6064 27.8799Z';
 
+    /**
+     * Warm, time-of-day copy for the API chat welcome screen. Every locale
+     * carries the same periods, so the variant index can be chosen without
+     * reading the active dictionary.
+     */
+    const API_GREETINGS = {
+      zh: {
+        dawn: {
+          title: '早上好，新的一天开始啦',
+          hints: [
+            '新的一天，最想先推进哪件事？说给我听。',
+            '清晨适合做决定，今天先做哪一件？',
+          ],
+        },
+        morning: {
+          title: '上午好，今天慢慢来',
+          hints: [
+            '卡住的地方可以直说，我帮你一起拆开看。',
+            '把待办里最头疼的那条丢过来，我们聊聊。',
+          ],
+        },
+        noon: {
+          title: '午安，先歇一会儿',
+          hints: ['吃过饭再聊，慢慢来就好。', '中午问点轻松的，我们边歇边聊。'],
+        },
+        afternoon: {
+          title: '下午好，来点新灵感',
+          hints: ['泡杯茶，把最近卡住的那件小事拿出来聊聊。', '一天过半，正好看看上午做到哪儿了。'],
+        },
+        evening: {
+          title: '晚上好，今天辛苦啦',
+          hints: [
+            '夜色正好，聊聊今天的收获，或者明天的打算。',
+            '忙了一天，先把脑子里的碎事倒出来吧。',
+            '如果只想放松，也可以随便聊两句。',
+          ],
+        },
+        late: {
+          title: '夜深了，还没睡吗',
+          hints: ['别熬太晚，把心事放下，明天再说也不迟。', '如果睡不着，我陪你理一理思绪。'],
+        },
+      },
+      en: {
+        dawn: {
+          title: 'Good morning, a new day starts here',
+          hints: [
+            'Start the day by telling me the one thing you most want to move forward.',
+            'Mornings are for decisions. What comes first today?',
+          ],
+        },
+        morning: {
+          title: 'Morning. Take your time.',
+          hints: [
+            'Stuck on something? Say it plainly and we can take it apart together.',
+            'Toss me the hardest item on your list and let us talk it through.',
+          ],
+        },
+        noon: {
+          title: 'Midday break. Take a breather.',
+          hints: ['Lunch break? A light question is perfect right now.', 'Keep it light over lunch; the big ones can wait.'],
+        },
+        afternoon: {
+          title: 'Good afternoon. Time for a fresh idea?',
+          hints: ['Make some tea and talk through the small thing that has been stuck.', 'Half the day is gone. A good moment to see how the morning went.'],
+        },
+        evening: {
+          title: 'Good evening. How did today treat you?',
+          hints: [
+            'The night is calm. Share what went well, or what is on for tomorrow.',
+            'After a long day, empty out the little things on your mind first.',
+            'If you just want to unwind, we can chat about anything.',
+          ],
+        },
+        late: {
+          title: 'Late night. Still awake?',
+          hints: ['Try not to stay up too long. Tomorrow can wait.', 'If sleep is not coming, let us untangle a thought together.'],
+        },
+      },
+    };
+
+    /** Period ids shared by every locale, ordered from morning to night. */
+    const GREETING_PERIODS = ['dawn', 'morning', 'noon', 'afternoon', 'evening', 'late'];
+
+    /**
+     * Map the local hour onto one of {@link GREETING_PERIODS}.
+     * @param now - moment to read; defaults to the current time.
+     * @returns one greeting period id.
+     */
+    function greetingPeriod(now = new Date()) {
+      const hour = new Date(now).getHours();
+      if (hour < 5) return 'late';
+      if (hour < 9) return 'dawn';
+      if (hour < 12) return 'morning';
+      if (hour < 14) return 'noon';
+      if (hour < 18) return 'afternoon';
+      if (hour < 23) return 'evening';
+      return 'late';
+    }
+
+    /**
+     * Pick a hint index that stays stable for one local day and rotates daily.
+     * @param now - moment to read; defaults to the current time.
+     * @param count - number of hints available for the period.
+     * @returns index in `[0, count)`.
+     */
+    function greetingVariant(now = new Date(), count = 2) {
+      const date = new Date(now);
+      const day = Math.floor(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+      const total = Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
+      return ((day % total) + total) % total;
+    }
+
+    /** Flatten one locale's greeting copy into flat client dictionary keys. */
+    function apiGreetingMessages(lang) {
+      const source = API_GREETINGS[lang] || {};
+      const messages = {};
+      for (const period of GREETING_PERIODS) {
+        const entry = source[period];
+        if (entry === undefined) continue;
+        messages[`api.greeting.${period}.title`] = entry.title;
+        entry.hints.forEach((hint, index) => {
+          messages[`api.greeting.${period}.hint.${index}`] = hint;
+        });
+      }
+      return messages;
+    }
+
+    /**
+     * Resolve the title and hint keys for one moment.
+     * @param now - moment to read; defaults to the current time.
+     * @returns period, variant and the two dictionary keys.
+     */
+    function greetingKeys(now = new Date()) {
+      const period = greetingPeriod(now);
+      // Chinese copy is the canonical hint count; tests keep both locales aligned.
+      const entry = API_GREETINGS.zh[period];
+      const count = entry !== undefined && Array.isArray(entry.hints) && entry.hints.length > 0 ? entry.hints.length : 1;
+      const variant = greetingVariant(now, count);
+      return {
+        period,
+        variant,
+        titleKey: `api.greeting.${period}.title`,
+        hintKey: `api.greeting.${period}.hint.${variant}`,
+      };
+    }
+
     const zh = {
       panel: 'DeepSeek 聊天',
       'web.title': 'DeepSeek 网页聊天',
@@ -2267,7 +2413,7 @@ window.__ModuleLoader__.load({
       'settings.apiKeyFailed': '保存失败：{message}',
       'settings.apiCost': 'API 按 token 计费，与网页额度无关。',
       'api.newChat': '开启新对话',
-      'api.welcome': '你好，让我们开始聊天吧',
+      ...apiGreetingMessages('zh'),
       'api.emptySide': '还没有对话',
       'api.collapse': '收起侧栏',
       'api.expandSide': '展开侧栏',
@@ -2897,7 +3043,7 @@ window.__ModuleLoader__.load({
       'settings.apiKeyFailed': 'Could not save: {message}',
       'settings.apiCost': 'API usage is billed per token, independent of the web quota.',
       'api.newChat': 'New chat',
-      'api.welcome': "Hello, let's start chatting",
+      ...apiGreetingMessages('en'),
       'api.emptySide': 'No chats yet',
       'api.collapse': 'Collapse sidebar',
       'api.expandSide': 'Expand sidebar',
@@ -3863,6 +4009,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   width: 18px;
   height: 18px;
 }
+.dsh-dsc-sidebar-glyph > svg { flex: none; }
 .dsh-dsc-badge {
   position: absolute;
   top: -5px;
@@ -4824,22 +4971,49 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .dsh-dsc-api-welcome {
   flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  justify-content: safe center;
   gap: 16px;
   padding: 24px 20px 40px;
+  overflow-y: auto;
 }
-.dsh-dsc-api-welcome-brand { display: flex; color: #4d6bfe; }
+.dsh-dsc-api-welcome-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #4d6bfe;
+}
+.dsh-dsc-api-welcome-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
 .dsh-dsc-api-welcome-title {
   margin: 0;
   color: var(--dsw-alias-label-primary);
   font-size: 22px;
   font-weight: 600;
+  line-height: 1.35;
   text-align: center;
 }
-.dsh-dsc-api-welcome-card { width: min(720px, 100%); }
+.dsh-dsc-api-welcome-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: min(560px, 100%);
+  color: color-mix(in srgb, #4d6bfe 62%, var(--dsw-alias-label-primary));
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: center;
+}
+.dsh-dsc-api-welcome-hint svg { flex: none; }
+.dsh-dsc-api-welcome-card { width: min(720px, 100%); margin-top: 4px; }
 .dsh-dsc-api-card {
   padding: 12px 14px 10px;
   border: 0.5px solid var(--dsw-alias-border-l2);
@@ -5088,6 +5262,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 }
 .dsh-dsc-api-dock { flex: none; padding: 8px 20px 16px; }
 .dsh-dsc-api-meta.is-error { color: #c0392b; }
+.dsh-dsc-api-foot {
+  flex: none;
+  padding: 0 20px 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: center;
+}
 @container (max-width: 720px) {
   .dsh-dsc-api-side.is-open {
     position: absolute;
@@ -5098,6 +5280,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   }
   .dsh-dsc-api-stage { padding: 12px 12px 4px; }
   .dsh-dsc-api-dock { padding: 6px 12px 12px; }
+  .dsh-dsc-api-foot { padding: 0 12px 8px; }
   .dsh-dsc-api-welcome { padding: 16px 12px 24px; }
 }
 
@@ -6880,6 +7063,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [hostInfo, setHostInfo] = React.useState(null);
       const [pickerOpen, setPickerOpen] = React.useState(false);
       const [pickerQuery, setPickerQuery] = React.useState('');
+      const [greetingNow, setGreetingNow] = React.useState(() => Date.now());
       const pickerRef = React.useRef(null);
       const pickerInputRef = React.useRef(null);
 
@@ -6901,9 +7085,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         ? modelOptions.find((model) => model.id === selectedModel).name
         : selectedModel;
       const providerName = currentProvider === null ? t('settings.apiProvider.official') : currentProvider.name;
+      const greeting = greetingKeys(new Date(greetingNow));
 
       React.useEffect(() => {
+        // Keep the welcome sentence in step with the local clock even when the
+        // panel stays open across a period boundary.
+        const clock = setInterval(() => setGreetingNow(Date.now()), 60000);
         return () => {
+          clearInterval(clock);
           if (abortRef.current !== null) {
             try {
               abortRef.current.abort();
@@ -7738,12 +7927,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               ? h(
                   'div',
                   { className: 'dsh-dsc-api-welcome' },
-                  h('div', { className: 'dsh-dsc-api-welcome-brand' }, h(ChatGlyph, { size: 42 })),
-                  h('h2', { className: 'dsh-dsc-api-welcome-title' }, t('api.welcome')),
                   h(
                     'div',
-                    { className: 'dsh-dsc-api-meta' },
-                    t(customEndpoint ? 'api.providerNotice' : 'api.costNotice'),
+                    { className: 'dsh-dsc-api-welcome-brand' },
+                    h(ChatGlyph, { size: 36, showBadge: false }),
+                  ),
+                  h(
+                    'div',
+                    { className: 'dsh-dsc-api-welcome-copy' },
+                    h('h2', { className: 'dsh-dsc-api-welcome-title' }, t(greeting.titleKey)),
+                    h(
+                      'div',
+                      { className: 'dsh-dsc-api-welcome-hint', 'data-period': greeting.period },
+                      h(PeriodGlyph, { period: greeting.period, size: 14 }),
+                      h('span', null, t(greeting.hintKey)),
+                    ),
                   ),
                   h('div', { className: 'dsh-dsc-api-welcome-card' }, composer),
                 )
@@ -7757,6 +7955,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                   ),
                   h('div', { className: 'dsh-dsc-api-dock' }, composer),
                 ),
+            h(
+              'div',
+              { className: 'dsh-dsc-api-foot' },
+              t(customEndpoint ? 'api.providerNotice' : 'api.costNotice'),
+            ),
           ),
         ),
       );
@@ -7844,11 +8047,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       );
     }
 
-    function ChatGlyph({ size = 18 }) {
+    function ChatGlyph({ size = 18, showBadge = true }) {
       const ui = useUiSnapshot();
+      // The old fixed 18px box made the SVG a shrinking flex item, so any
+      // larger request silently rendered as an 18px whale. Size the box with
+      // the glyph instead, and never shrink it.
       return h(
         'span',
-        { className: 'dsh-dsc-sidebar-glyph' },
+        { className: 'dsh-dsc-sidebar-glyph', style: { width: size, height: size, flex: 'none' } },
         h(
           'svg',
           {
@@ -7858,6 +8064,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             fill: 'none',
             'aria-hidden': true,
             focusable: false,
+            style: { flex: 'none' },
           },
           h('path', {
             d: WHALE_PATH,
@@ -7865,13 +8072,64 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             fillRule: 'nonzero',
           }),
         ),
-        ui.unread > 0
+        showBadge && ui.unread > 0
           ? h(
               'span',
               { className: 'dsh-dsc-badge', 'aria-label': String(ui.unread) },
               ui.unread > 9 ? '9+' : String(ui.unread),
             )
           : null,
+      );
+    }
+
+    /** Small line icon matching the welcome greeting's time of day. */
+    function PeriodGlyph({ period, size = 14 }) {
+      const stroke = {
+        stroke: 'currentColor',
+        strokeWidth: 1.7,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        fill: 'none',
+      };
+      const base = {
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        'aria-hidden': true,
+        focusable: false,
+      };
+      if (period === 'evening' || period === 'late') {
+        return h(
+          'svg',
+          base,
+          h('path', { ...stroke, d: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z' }),
+          h(
+            'path',
+            {
+              ...(period === 'late' ? stroke : { fill: 'currentColor' }),
+              d: 'M17.8 3.4l.6 1.3 1.3.6-1.3.6-.6 1.3-.6-1.3-1.3-.6 1.3-.6z',
+            },
+          ),
+        );
+      }
+      if (period === 'dawn') {
+        return h(
+          'svg',
+          base,
+          h('path', { ...stroke, d: 'M4 18h16' }),
+          h('path', { ...stroke, d: 'M12 6v2.4M6.4 8.8l1.7 1.7M17.6 8.8l-1.7 1.7' }),
+          h('path', { ...stroke, d: 'M8 18a4 4 0 0 1 8 0' }),
+        );
+      }
+      return h(
+        'svg',
+        base,
+        h('circle', { cx: 12, cy: 12, r: 4, ...stroke }),
+        h('path', {
+          ...stroke,
+          d: 'M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6',
+        }),
       );
     }
 
@@ -16478,6 +16736,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         createHandoffDelivery,
         ApiChat,
         API_MODELS,
+        API_GREETINGS,
+        API_GREETING_PERIODS: GREETING_PERIODS,
+        apiGreetingMessages,
+        greetingPeriod,
+        greetingVariant,
+        greetingKeys,
         apiRouteUrl,
         apiReminder,
         apiSystemPrompt,

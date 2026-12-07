@@ -168,6 +168,12 @@ const {
   refreshUpdate,
   ApiChat,
   API_MODELS,
+  API_GREETINGS,
+  API_GREETING_PERIODS,
+  apiGreetingMessages,
+  greetingPeriod,
+  greetingVariant,
+  greetingKeys,
   apiRouteUrl,
   apiReminder,
   apiSystemPrompt,
@@ -3807,7 +3813,10 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
     assert.match(flat, /dsh-dsc-api-side/);
     assert.match(flat, /dsh-dsc-api-card/);
     assert.match(flat, /dsh-dsc-api-welcome/);
-    assert.match(flat, /api\.welcome/);
+    assert.match(flat, /dsh-dsc-api-welcome-copy/);
+    assert.match(flat, /dsh-dsc-api-welcome-hint/);
+    assert.match(flat, /api\.greeting\./);
+    assert.match(flat, /dsh-dsc-api-foot/);
     assert.match(flat, /api\.placeholder/);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
@@ -3962,6 +3971,7 @@ test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
     assert.match(flat, /dsh-dsc-md-list/);
     assert.equal(flat.includes('**有什么**'), false);
     assert.match(flat, /dsh-dsc-api-dock/);
+    assert.match(flat, /dsh-dsc-api-foot/);
     assert.equal(flat.includes('dsh-dsc-api-welcome'), false);
   } finally {
     window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
@@ -4341,4 +4351,78 @@ test('normalized sessions keep the title revision cursor', () => {
   });
   assert.equal(legacy.titleAt, 0);
   assert.equal(createApiSession('deepseek-flash').titleAt, 0);
+});
+
+/* -------------------------- welcome greeting clock -------------------------- */
+
+test('greetingPeriod covers every local hour exactly once', () => {
+  const at = (hour) => new Date(2026, 11, 7, hour, 30);
+  assert.equal(greetingPeriod(at(0)), 'late');
+  assert.equal(greetingPeriod(at(4)), 'late');
+  assert.equal(greetingPeriod(at(5)), 'dawn');
+  assert.equal(greetingPeriod(at(8)), 'dawn');
+  assert.equal(greetingPeriod(at(9)), 'morning');
+  assert.equal(greetingPeriod(at(11)), 'morning');
+  assert.equal(greetingPeriod(at(12)), 'noon');
+  assert.equal(greetingPeriod(at(13)), 'noon');
+  assert.equal(greetingPeriod(at(14)), 'afternoon');
+  assert.equal(greetingPeriod(at(17)), 'afternoon');
+  assert.equal(greetingPeriod(at(18)), 'evening');
+  assert.equal(greetingPeriod(at(22)), 'evening');
+  assert.equal(greetingPeriod(at(23)), 'late');
+
+  const seen = new Set();
+  for (let hour = 0; hour < 24; hour += 1) seen.add(greetingPeriod(at(hour)));
+  assert.deepEqual([...seen].sort(), [...API_GREETING_PERIODS].sort());
+});
+
+test('greetingVariant stays stable for a day and rotates afterwards', () => {
+  const day = new Date(2026, 11, 7, 21, 15);
+  const later = new Date(2026, 11, 7, 23, 59);
+  const tomorrow = new Date(2026, 11, 8, 21, 15);
+  assert.equal(greetingVariant(day, 3), greetingVariant(later, 3));
+  assert.notEqual(greetingVariant(day, 3), greetingVariant(tomorrow, 3));
+  for (const count of [1, 2, 3]) {
+    const index = greetingVariant(day, count);
+    assert.ok(Number.isInteger(index) && index >= 0 && index < count);
+  }
+  assert.equal(greetingVariant(day, 0), 0);
+});
+
+test('both locales carry every period with the same hint count', () => {
+  for (const period of API_GREETING_PERIODS) {
+    const zh = API_GREETINGS.zh[period];
+    const en = API_GREETINGS.en[period];
+    assert.ok(zh !== undefined && en !== undefined, period);
+    assert.ok(zh.title.trim().length > 0 && en.title.trim().length > 0, period);
+    assert.equal(zh.hints.length, en.hints.length, period);
+    assert.ok(zh.hints.length >= 2, period);
+    for (const hint of [...zh.hints, ...en.hints]) assert.ok(hint.trim().length > 0, period);
+  }
+
+  for (const lang of ['zh', 'en']) {
+    const messages = apiGreetingMessages(lang);
+    for (const period of API_GREETING_PERIODS) {
+      assert.equal(typeof messages['api.greeting.' + period + '.title'], 'string');
+      API_GREETINGS[lang][period].hints.forEach((_hint, index) => {
+        assert.equal(typeof messages['api.greeting.' + period + '.hint.' + index], 'string');
+      });
+    }
+  }
+});
+
+test('greetingKeys resolves an existing title and hint for every period', () => {
+  const hours = { dawn: 7, morning: 10, noon: 12, afternoon: 15, evening: 21, late: 1 };
+  const zh = apiGreetingMessages('zh');
+  const en = apiGreetingMessages('en');
+  for (const period of API_GREETING_PERIODS) {
+    const keys = greetingKeys(new Date(2026, 11, 7, hours[period], 0));
+    assert.equal(keys.period, period);
+    assert.equal(keys.titleKey, 'api.greeting.' + period + '.title');
+    assert.ok(keys.hintKey.startsWith('api.greeting.' + period + '.hint.'));
+    assert.equal(typeof zh[keys.titleKey], 'string');
+    assert.equal(typeof zh[keys.hintKey], 'string');
+    assert.equal(typeof en[keys.titleKey], 'string');
+    assert.equal(typeof en[keys.hintKey], 'string');
+  }
 });
