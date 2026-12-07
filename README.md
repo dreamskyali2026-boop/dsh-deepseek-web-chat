@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.5.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.6.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -46,7 +46,7 @@
 - **升级后自查**：面板会向主进程查询插件版本，若主进程还是旧版（升级后没重启 Harness），API 聊天顶部会直接提示「请完全退出并重开 Harness」，不用再猜新代码有没有生效。
 - **自定义供应商会带日期**：每次请求都会附带一条系统说明（当前日期、星期、时区），避免模型猜错日期、拿旧搜索结果当实时信息；官方走 `latest_reminder`，自定义走 `system` / `instructions` / 首条 system 消息。
 - **联网搜索取决于供应商**：插件会按协议发送服务端搜索工具（OpenAI 兼容 `web_search_options`、Responses `tools.web_search`、Anthropic `deepseek_web_search`），但网关若不在该路由执行工具，就会静默忽略。CVTE 的 `token.cvte.com` 只有 Anthropic 兼容（`/v1/messages`）会真正执行搜索，OpenAI 兼容路由会丢弃 `tools`。
-- 自定义供应商同样保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions）、`reasoning.effort`（Responses）、`thinking`（Anthropic）；搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错，关掉开关即可。
+- 自定义供应商同样保留「深度思考 / 搜索」开关：思考按协议映射为 `reasoning_effort`（Chat Completions，开 `high` / 关 `none`）、`reasoning.effort`（Responses，开 `high` / 关 `none`）、`thinking.type`（Anthropic，开 `enabled` / 关 `disabled`）；**关闭时会把「不思考」明确写进请求**，因为 `token.cvte.com` 这类网关默认开启推理，省略字段并不等于关闭。搜索映射为 `web_search_options`、`tools:[{type:"web_search"}]`、`deepseek_web_search`。端点不支持时由上游报错。
 - 切到 API 模式不会关闭网页，切回来无需重新登录；网页模式的所有功能保持不变。
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
 - 官方 Key 的优先级是 **Harness 的 `DEEPSEEK_API_KEY` → 插件 Key**；官方返回 401 时 Host 会自动用插件 Key 再试一次。自定义 Key 留空不影响官方；设置里会显示当前用的是哪一份。

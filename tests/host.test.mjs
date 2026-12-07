@@ -679,6 +679,7 @@ test('custom requests drop reminders and DeepSeek-only fields', () => {
       { role: 'user', content: '再说一次' },
     ],
     stream: true,
+    reasoning_effort: 'none',
   });
 
   const anthropic = buildUpstreamRequest(
@@ -691,6 +692,7 @@ test('custom requests drop reminders and DeepSeek-only fields', () => {
   assert.equal('safety_check' in anthropic.body, false);
   assert.equal('tools' in anthropic.body, false);
   assert.equal('title' in anthropic.body, false);
+  assert.deepEqual(anthropic.body.thinking, { type: 'disabled' });
   assert.equal(anthropic.body.messages.length, 3);
   assert.equal(anthropic.body.max_tokens, 8192);
 });
@@ -711,6 +713,23 @@ test('custom thinking and search map to each protocol fields', () => {
   );
   assert.deepEqual(anthropic.body.thinking, { type: 'enabled', budget_tokens: 2048 });
   assert.deepEqual(anthropic.body.tools, [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }]);
+});
+
+test('a custom endpoint is told explicitly to skip thinking when the switch is off', () => {
+  // Gateways such as token.cvte.com reason by default, so "off" has to be a
+  // value in the request body instead of an omitted field.
+  const openai = buildUpstreamRequest(normalizeChatPayload(customChat({ protocol: 'openai', thinking: false })));
+  assert.equal(openai.body.reasoning_effort, 'none');
+
+  const responses = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'openai-responses', thinking: false })),
+  );
+  assert.deepEqual(responses.body.reasoning, { effort: 'none' });
+
+  const anthropic = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'anthropic', thinking: false })),
+  );
+  assert.deepEqual(anthropic.body.thinking, { type: 'disabled' });
 });
 
 test('a custom endpoint never receives the shared DeepSeek key', async () => {
@@ -810,6 +829,7 @@ test('Responses API URLs and bodies use /responses and input', () => {
       { role: 'user', content: '再说一次' },
     ],
     stream: true,
+    reasoning: { effort: 'none' },
   });
 });
 

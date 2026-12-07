@@ -32,7 +32,7 @@ const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
 const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.5.0';
+const HOST_VERSION = '3.6.0';
 /** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
 const TITLE_TIMEOUT_MS = 40000;
 /** Longest title accepted from the model. */
@@ -1112,19 +1112,22 @@ function buildUpstreamRequest(payload, provider) {
     if (protocol === 'openai') {
       body = { model: payload.model, messages: toOpenAiMessages(messages), stream: true };
       if (payload.system !== '') body.messages = [{ role: 'system', content: payload.system }, ...body.messages];
-      if (payload.thinking === true) body.reasoning_effort = 'high';
+      // Always state the intent: relays such as token.cvte.com reason by
+      // default, so omitting the field leaves thinking on when the switch is off.
+      body.reasoning_effort = payload.thinking === true ? 'high' : 'none';
       if (payload.search === true) body.web_search_options = {};
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     } else if (protocol === 'openai-responses') {
       body = { model: payload.model, input: toOpenAiMessages(messages), stream: true };
       if (payload.system !== '') body.instructions = payload.system;
-      if (payload.thinking === true) body.reasoning = { effort: 'high' };
+      body.reasoning = { effort: payload.thinking === true ? 'high' : 'none' };
       if (payload.search === true) body.tools = [{ type: 'web_search' }];
       if (payload.maxTokens !== null) body.max_output_tokens = payload.maxTokens;
     } else {
       body = { model: payload.model, messages, stream: true, max_tokens: 8192 };
       if (payload.system !== '') body.system = payload.system;
-      if (payload.thinking === true) body.thinking = { type: 'enabled', budget_tokens: 2048 };
+      body.thinking =
+        payload.thinking === true ? { type: 'enabled', budget_tokens: 2048 } : { type: 'disabled' };
       if (payload.search === true) body.tools = [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }];
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     }
