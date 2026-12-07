@@ -3693,6 +3693,8 @@ test('settings default to web and accept the api fields', () => {
   assert.equal(settings.apiSearch, false);
   assert.equal(settings.apiHistoryTurns, 20);
   assert.equal(settings.apiAutoTitle, true);
+  assert.equal(settings.apiGlass, true);
+  assert.equal(normalizeSettings({ apiGlass: false }).apiGlass, false);
 
   const api = normalizeSettings({
     chatSource: 'api',
@@ -3814,15 +3816,18 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
     assert.match(flat, /dsh-dsc-api-card/);
     assert.match(flat, /dsh-dsc-api-welcome/);
     assert.match(flat, /dsh-dsc-api-welcome-copy/);
-    assert.match(flat, /dsh-dsc-api-welcome-hint/);
-    assert.match(flat, /api\.greeting\./);
-    assert.match(flat, /dsh-dsc-api-foot/);
+    assert.match(flat, /dsh-dsc-api-welcome-title/);
+    assert.match(flat, /dsh-dsc-api-welcome-brand/);
+    assert.match(flat, /dsh-dsc-api-provider/);
+    assert.match(flat, /api\.welcome/);
     assert.match(flat, /api\.placeholder/);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
     assert.match(flat, /api\.empty/);
     assert.match(flat, /api\.send/);
     assert.match(flat, /api\.newChat/);
+    assert.match(flat, /dsh-dsc-api-model-trigger/);
+    assert.match(flat, /is-glass/);
   } finally {
     globalThis.window = previousWindow;
   }
@@ -3972,6 +3977,14 @@ test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
     assert.equal(flat.includes('**有什么**'), false);
     assert.match(flat, /dsh-dsc-api-dock/);
     assert.match(flat, /dsh-dsc-api-foot/);
+    assert.match(flat, /dsh-dsc-api-think-label/);
+    assert.match(flat, /dsh-dsc-api-actions/);
+    assert.match(flat, /api\.feedbackUp/);
+    assert.match(flat, /api\.feedbackDown/);
+    assert.match(flat, /api\.read/);
+    assert.match(flat, /api\.share/);
+    assert.match(flat, /api\.copy/);
+    assert.match(flat, /api\.regenerate/);
     assert.equal(flat.includes('dsh-dsc-api-welcome'), false);
   } finally {
     window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
@@ -4011,7 +4024,12 @@ test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
   try {
     const panel = ApiChat({
       t,
-      settings: normalizeSettings({ chatSource: 'api', apiProviderId: 'p-test', apiModel: 'relay-model' }),
+      settings: normalizeSettings({
+        chatSource: 'api',
+        apiProviderId: 'p-test',
+        apiModel: 'relay-model',
+        apiGlass: false,
+      }),
       updateSetting() {},
       providers: [
         {
@@ -4028,7 +4046,9 @@ test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
     assert.match(flat, /relay-model/);
     assert.match(flat, /我的中转/);
     assert.match(flat, /api\.placeholder/);
-    assert.match(flat, /api\.providerNotice/);
+    assert.match(flat, /api\.searchHintCustom/);
+    assert.match(flat, /dsh-dsc-api-model is-dock/);
+    assert.equal(flat.includes('is-glass'), false);
     assert.match(flat, /api\.thinking/);
     assert.match(flat, /api\.search/);
     assert.match(flat, /dsh-dsc-api-pill/);
