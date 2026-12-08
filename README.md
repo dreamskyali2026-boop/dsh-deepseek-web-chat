@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.12.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.13.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -52,6 +52,7 @@
 - API 按 token 计费，与网页额度无关；未配置 Key 时面板会提示去「设置 → 模型」或面板设置里配置。
 - 官方 Key 的优先级是 **Harness 的 `DEEPSEEK_API_KEY` → 插件 Key**；官方返回 401 时 Host 会自动用插件 Key 再试一次。自定义 Key 留空不影响官方；设置里会显示当前用的是哪一份。
 - **图片附件（V3.12.0）**：输入框左下角的回形针可以选择图片，也可以把图片直接粘贴或拖进输入卡片；支持 JPEG / PNG / GIF / WebP，单张来源 20 MB 以内，一条消息最多 8 张。选中后在本地生成缩略图与压缩副本，再按供应商上传或内联：官方接口走 Files API（`POST /anthropic/v1/files`，`anthropic-beta: files-api-2025-04-14`），消息里用 `file_id` 引用；自定义供应商没有文件接口，直接把压缩后的 base64 放进对应协议的图片块（Chat Completions `image_url`、Responses `input_image`、Anthropic `image`）。消息气泡里的图片可点开看大图，Esc 关闭；上传失败时图片角标变红，点重试图标即可重传。
+- **聊天搜索（V3.13.0）**：API 聊天左侧栏顶部、收起侧栏按钮左边新增放大镜按钮，和网页版侧栏同一个位置。点开是一个搜索弹层：输入框自动聚焦，空着时列出最近对话，输入关键词后按「标题 + 用户消息 + 回复正文」本地搜索，所有关键词都要命中，标题命中的对话排在前面。每条结果显示对话标题、相对日期和最多 2 段正文摘要（多条命中之间有细分隔线），摘要里命中词高亮、Markdown 标记会被去掉。键盘 ↑↓ 选择、Enter 打开、Esc 或点空白关闭；弹层里 Tab 只在输入框和关闭按钮之间循环，关闭后焦点回到放大镜，不会丢失键盘位置。打开结果会切到该对话，把命中的那条消息滚动到视线中间并做约 2.4 秒的蓝色描边 + 底色高亮；回复流式生成时结果会变淡并提示先等这条回复结束。搜索只读本机 localStorage 里的 API 会话，不联网、不消耗 token；单次搜索最多扫描 60 万字符，超长历史也不会卡住输入。
 - **图片的模型与存储限制**：官方文档写明 Files API 与图片输入配合 `deepseek-flash` 使用，其他模型是否支持以服务端返回为准；自定义供应商则取决于网关是否转发图片块。图片随会话保存在浏览器 localStorage：缩略图与最近图片的压缩副本有独立预算（约 1.8 MB 内联副本 + 0.9 MB 缩略图），更早的图片只保留文件名，不会因为图片把文本历史挤掉；自定义供应商的内联副本如果被预算裁掉，历史轮次里的图片会被跳过（文字仍保留）。上传到官方 Files API 的原图会留在 DeepSeek 账号下（与官方 demo 相同，默认不过期），删除本地对话不会删除远端文件。
 - V2.5 的纯文本 + 代码块渲染已升级为安全 Markdown；图片附件在 V3.12.0 补齐，搜索来源列表与 API 会话的接力/复核仍在后续版本。
 - **Apple 液态玻璃（V3.9.0）**：默认开启。面板背景铺一层柔和的极光渐变（蓝 / 青 / 紫），侧栏、输入卡片、模型菜单、气泡、思考框和胶囊开关都换成半透明毛玻璃（`backdrop-filter: blur + saturate`），边缘有高光描边与投影，鼠标在输入卡片上移动时还有一圈跟着指针走的反光；按钮按下带一点回弹。想回到纯官网平面样式，去「设置 → API 聊天 → Apple 液态玻璃效果」关掉即可。
@@ -229,7 +230,7 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 - `package.json`：bundle 与客户端模块清单
 - `cordis.patch.yml`：向 profile 插入插件行
 - `index.js`：Host 半：`POST /api/deepseek-web-chat.message`（读取指定 assistant 消息的可见文本块）、`POST /api/deepseek-web-chat.chat`（API 聊天 SSE 代理，支持官方/自定义、OpenAI/Anthropic 两种协议与图片块转换）、`POST /api/deepseek-web-chat.file`（图片上传到官方 Files API）、`GET /api/deepseek-web-chat.models` / `GET+POST .key`（模型目录与 Key 状态/写入）
-- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话、分时段欢迎语、图片附件与看大图）、顶栏聊天来源切换、版本与更新检查、通知、诊断
+- `client.js`：侧栏图标、主内容区聊天面板、并排停靠、嵌入式浏览器租约、接力预览与编辑、接力前体检与打码、抓取保真、结构化摘要、增量接力检查点、自定义任务模板与变量、历史去重与双向回跳、反向接力与新对话、Quick Ask 提问条与尺寸记忆、输入框状态条、原生设置页、「发给 DeepSeek 复核」与复核回填、全局鲸鱼桌宠与养成、防投屏画面、API 聊天模式（Host 代理、流式、思考/搜索、模型选择、本地会话、分时段欢迎语、图片附件与看大图、本地对话搜索）、顶栏聊天来源切换、版本与更新检查、通知、诊断
 - `tests/pure.test.mjs`：纯函数与渲染单测（接力范围、格式化、摘要、模板、hash、设置、历史、体检与打码、来源清洗、诊断、guest 探针、token 估算、复核提示词与队列、SemVer 与更新检查、Quick Ask 几何与提问条、新对话填入重试、桌宠等级/连续天数/成就、防投屏日志、欢迎语时段与中英字典）
 - `LICENSE`：MIT 许可证
 - `tests/host.test.mjs`：Host 半单测（路由注册、消息提取、截断、错误码、观察租约释放、API 信封校验、图片块校验与协议转换、图片格式嗅探与上传、上游组装、错误映射、模型目录与 Key 状态）
@@ -247,7 +248,7 @@ V1.9 只负责把回复**发去** DeepSeek 复核；V2.1 把流程闭起来—�
 npm test
 ```
 
-单测通过 Node 内置测试运行器加载 `client.js` 的 `__test` 导出，不需要启动 Harness。GitHub Actions 会在 push / PR 时用 Node 22 与 24 两个版本运行 `npm run check` 与 `npm test`（当前 199 个用例）。
+单测通过 Node 内置测试运行器加载 `client.js` 的 `__test` 导出，不需要启动 Harness。GitHub Actions 会在 push / PR 时用 Node 22 与 24 两个版本运行 `npm run check` 与 `npm test`（当前 226 个用例）。
 
 只改 `client.js` 时，刷新 Harness 页面即可加载新代码；改动 `index.js`（Host 半、认证路由）需要重启 Harness。
 

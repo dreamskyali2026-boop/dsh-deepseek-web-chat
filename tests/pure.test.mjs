@@ -205,6 +205,15 @@ const {
   filterApiModelGroups,
   apiGroupSessions,
   apiSessionGroupKey,
+  apiSearchableText,
+  apiStepSearchIndex,
+  apiSearchTerms,
+  apiSearchSegments,
+  apiSearchSnippet,
+  apiSearchPlainText,
+  apiRecentSessions,
+  apiSearchSessions,
+  API_SEARCH_RESULT_LIMIT,
   apiCustomModelList,
   normalizeCustomModelId,
   isRetryableApiError,
@@ -1366,6 +1375,25 @@ test('both locales define the chat source switch copy', () => {
     'source.toApi',
     'source.webCurrent',
     'source.apiCurrent',
+  ]) {
+    const definitions = source.match(new RegExp("'" + key.replace(/\./g, '\\.') + "':", 'g'));
+    assert.ok(definitions !== null && definitions.length === 2, key + ' defined in zh and en');
+  }
+});
+
+test('both locales define the chat search copy', () => {
+  for (const key of [
+    'api.chatSearch',
+    'api.searchChatPlaceholder',
+    'api.searchChatRecent',
+    'api.searchChatCount',
+    'api.searchChatEmpty',
+    'api.searchChatNoResult',
+    'api.searchChatHint',
+    'api.searchChatHintNoResult',
+    'api.searchChatHintClose',
+    'api.searchChatBusy',
+    'api.close',
   ]) {
     const definitions = source.match(new RegExp("'" + key.replace(/\./g, '\\.') + "':", 'g'));
     assert.ok(definitions !== null && definitions.length === 2, key + ' defined in zh and en');
@@ -4356,6 +4384,299 @@ test('api conversation groups bucket sessions by age', () => {
     groups.map((group) => group.items.map((item) => item.id)),
     [['b'], ['c'], ['a'], ['d']],
   );
+});
+
+test('api search terms lowercase, dedupe and stay bounded', () => {
+  assert.deepEqual(apiSearchTerms('  Zustand   React  Zustand '), ['zustand', 'react']);
+  assert.deepEqual(apiSearchTerms(''), []);
+  assert.deepEqual(apiSearchTerms(null), []);
+  assert.deepEqual(apiSearchTerms('a b c d e f g h'), ['a', 'b', 'c', 'd', 'e', 'f']);
+  assert.equal(apiSearchTerms('x'.repeat(80))[0].length, 40);
+});
+
+test('api search index steps and wraps at both ends', () => {
+  assert.equal(apiStepSearchIndex(0, 1, 3), 1);
+  assert.equal(apiStepSearchIndex(2, 1, 3), 0);
+  assert.equal(apiStepSearchIndex(0, -1, 3), 2);
+  assert.equal(apiStepSearchIndex(1, -1, 3), 0);
+  assert.equal(apiStepSearchIndex(5, 1, 3), 0, 'out-of-range starts normalize');
+  assert.equal(apiStepSearchIndex(0, 1, 0), 0);
+  assert.equal(apiStepSearchIndex(0, -1, 0), 0);
+  assert.equal(apiStepSearchIndex(Number.NaN, 1, 2), 1);
+  assert.equal(apiStepSearchIndex(0, 1, Number.NaN), 0);
+});
+
+test('api search segments marks every occurrence and merges neighbours', () => {
+  assert.deepEqual(apiSearchSegments('Zustand 与 zustand', ['zustand']), [
+    { text: 'Zustand', hit: true },
+    { text: ' 与 ', hit: false },
+    { text: 'zustand', hit: true },
+  ]);
+  assert.deepEqual(apiSearchSegments('nothing here', ['zustand']), [{ text: 'nothing here', hit: false }]);
+  assert.deepEqual(apiSearchSegments('', ['zustand']), []);
+  assert.deepEqual(apiSearchSegments('text', []), [{ text: 'text', hit: false }]);
+  assert.deepEqual(apiSearchSegments('abab', ['ab']), [{ text: 'abab', hit: true }]);
+});
+
+test('api search plain text strips markdown for readable snippets', () => {
+  const markdown = [
+    '先说结论：**中小项目优先 Zustand**，组件局部状态用 `useState`。',
+    '',
+    '### 几种方案',
+    '',
+    '- **Context**：官方内置',
+    '- [Redux 文档](https://redux.js.org)',
+    '',
+    '```js',
+    'const a = 1',
+    '```',
+    '',
+    '| a | b |',
+    '| - | - |',
+  ].join('\n');
+  const plain = apiSearchPlainText(markdown);
+  assert.equal(plain.includes('**'), false, 'bold markers removed');
+  assert.equal(plain.includes('###'), false, 'heading markers removed');
+  assert.equal(plain.includes('`'), false, 'code markers removed');
+  assert.equal(plain.includes('https://'), false, 'link targets removed');
+  assert.match(plain, /中小项目优先 Zustand，组件局部状态用 useState。/);
+  assert.match(plain, /Context：官方内置 Redux 文档/);
+  assert.match(plain, /const a = 1/);
+  assert.equal(plain.includes('| - | - |'), false, 'table separator removed');
+  assert.equal(plain.includes('\n'), false, 'newlines collapsed');
+});
+
+test('api search snippet centres on the earliest match with ellipsis', () => {
+  const text = 'x'.repeat(200) + ' Zustand ' + 'y'.repeat(200);
+  const snippet = apiSearchSnippet(text, ['zustand']);
+  assert.ok(snippet.startsWith('…'), 'leading ellipsis for a cut start');
+  assert.ok(snippet.endsWith('…'), 'trailing ellipsis for a cut end');
+  assert.match(snippet, /Zustand/);
+  assert.ok(snippet.length <= 142, 'snippet stays within its budget');
+  assert.equal(apiSearchSnippet('short Zustand note', ['zustand']), 'short Zustand note');
+  // A cut start snaps forward to the next word boundary instead of a mid-word tail.
+  const words = Array.from({ length: 40 }, (_, index) => 'word' + index).join(' ');
+  const long = apiSearchSnippet(words + ' Zustand tail', ['zustand']);
+  assert.match(long, /^…word\d+ /, 'snippet starts on a word boundary');
+  assert.match(long, /Zustand tail$/, 'the match and what follows stay intact');
+  assert.equal(apiSearchSnippet('', ['zustand']), '');
+  assert.equal(apiSearchSnippet('no match at all', ['zustand']), 'no match at all');
+});
+
+test('api search requires every term and prefers title hits', () => {
+  const sessions = [
+    {
+      id: 'chat-one',
+      title: 'React 状态管理方案',
+      updatedAt: 3,
+      messages: [
+        { id: 'u-1', role: 'user', text: '我们大概 40 个页面' },
+        { id: 'a-1', role: 'assistant', blocks: [{ type: 'text', text: '建议 **Zustand + 少量 Context**' }] },
+      ],
+    },
+    {
+      id: 'chat-two',
+      title: '阅读笔记',
+      updatedAt: 9,
+      messages: [{ id: 'u-2', role: 'user', text: 'Zustand 的中间件怎么写' }],
+    },
+    {
+      id: 'chat-three',
+      title: '周报结构',
+      updatedAt: 5,
+      messages: [{ id: 'u-3', role: 'user', text: '周报总是写得很散' }],
+    },
+  ];
+  const rows = apiSearchSessions(sessions, 'zustand');
+  assert.deepEqual(rows.map((row) => row.id), ['chat-two', 'chat-one']);
+  assert.equal(rows[0].titleHit, false);
+  assert.equal(rows[0].hits[0].messageId, 'u-2');
+  assert.match(rows[1].hits[0].text, /Zustand \+ 少量 Context/, 'snippet drops markdown emphasis');
+  assert.equal(rows[1].hits[0].role, 'assistant');
+
+  assert.deepEqual(apiSearchSessions(sessions, 'zustand 状态').map((row) => row.id), ['chat-one']);
+  assert.deepEqual(apiSearchSessions(sessions, '周报').map((row) => row.id), ['chat-three']);
+  assert.deepEqual(apiSearchSessions(sessions, 'zzz'), []);
+  assert.deepEqual(apiSearchSessions(sessions, ''), []);
+  assert.deepEqual(apiSearchSessions(null, 'zustand'), []);
+  assert.ok(apiSearchSessions(sessions, 'e', 1).length === 1, 'limit is honored');
+});
+
+test('api search title hits rank before newer message hits', () => {
+  const sessions = [
+    { id: 'chat-new', title: '杂谈', updatedAt: 99, messages: [{ id: 'u-a', role: 'user', text: 'zustand' }] },
+    { id: 'chat-title', title: 'zustand 入门', updatedAt: 1, messages: [] },
+  ];
+  const rows = apiSearchSessions(sessions, 'zustand');
+  assert.deepEqual(rows.map((row) => row.id), ['chat-title', 'chat-new']);
+  assert.equal(rows[0].titleHit, true);
+  assert.deepEqual(rows[0].hits, []);
+});
+
+test('api search caps hits per conversation and ignores hidden thinking', () => {
+  const messages = [];
+  for (let index = 0; index < 6; index += 1) {
+    messages.push({ id: 'a-' + index, role: 'assistant', blocks: [{ type: 'text', text: 'zustand note ' + index }] });
+  }
+  messages.push({ id: 'a-think', role: 'assistant', blocks: [{ type: 'thinking', thinking: 'zustand hidden' }] });
+  const sessions = [{ id: 'chat-many', title: '', updatedAt: 1, messages }];
+  const rows = apiSearchSessions(sessions, 'zustand');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].hits.length, 3, 'hits stay capped');
+  assert.equal(rows[0].hits[0].messageId, 'a-0');
+  assert.deepEqual(
+    apiSearchSessions([{ id: 'chat-think', title: '', updatedAt: 1, messages: [messages[6]] }], 'zustand'),
+    [],
+    'thinking text is not indexed',
+  );
+});
+
+test('api recent sessions sort newest first without mutating the store', () => {
+  const sessions = [
+    { id: 'chat-old', title: 'old', updatedAt: 1, messages: [] },
+    { id: 'chat-new', title: 'new', updatedAt: 9, messages: [] },
+    { id: 'bad', title: 'x' },
+  ];
+  const before = sessions.map((session) => session.id);
+  const rows = apiRecentSessions(sessions, 2);
+  assert.deepEqual(rows.map((row) => row.id), ['chat-new', 'chat-old']);
+  assert.deepEqual(rows[0], { id: 'chat-new', title: 'new', updatedAt: 9, titleHit: false, hits: [] });
+  assert.deepEqual(sessions.map((session) => session.id), before, 'store order is untouched');
+  assert.equal(apiRecentSessions(null).length, 0);
+  assert.equal(apiRecentSessions(sessions, 999).length, 3);
+  assert.equal(API_SEARCH_RESULT_LIMIT, 20);
+});
+
+test('ApiChat renders the sidebar chat search button', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({ t, settings: normalizeSettings({ chatSource: 'api' }), updateSetting() {} });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api-side-actions/);
+    assert.match(flat, /api\.chatSearch/);
+    assert.match(flat, /aria-haspopup":"dialog/);
+    assert.equal(flat.includes('dsh-dsc-api-search-panel'), false, 'the dialog stays closed');
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+    stateIndex = 0;
+    states.length = 0;
+  }
+});
+
+test('ApiChat search dialog lists matches and marks the query', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  const now = Date.now();
+  window.localStorage.setItem(
+    'dsh-deepseek-web-chat.api.v1',
+    JSON.stringify({
+      version: 1,
+      activeId: 'chat-search-1',
+      sessions: [
+        {
+          id: 'chat-search-1',
+          title: 'React 状态管理方案',
+          createdAt: now - 2000,
+          updatedAt: now - 1000,
+          model: 'deepseek-flash',
+          messages: [
+            { id: 'u-1', role: 'user', text: '我们大概 40 个页面', createdAt: now - 2000 },
+            {
+              id: 'a-1',
+              role: 'assistant',
+              blocks: [{ type: 'text', text: '建议 **Zustand + 少量 Context**，先把请求状态分离出来。' }],
+              status: 'done',
+              createdAt: now - 1000,
+            },
+          ],
+        },
+        {
+          id: 'chat-search-2',
+          title: '周报结构',
+          createdAt: now - 9000,
+          updatedAt: now - 9000,
+          model: 'deepseek-flash',
+          messages: [{ id: 'u-2', role: 'user', text: '周报总是写得很散', createdAt: now - 9000 }],
+        },
+      ],
+    }),
+  );
+  let stateIndex = 0;
+  const states = [];
+  states[20] = true; // searchOpen
+  states[21] = 'Zustand'; // searchQuery
+  states[22] = 0; // searchIndex
+  states[23] = 'a-1'; // searchTarget, the message to flash after opening a hit
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  try {
+    const panel = ApiChat({ t, settings: normalizeSettings({ chatSource: 'api' }), updateSetting() {} });
+    const flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api-search-panel/);
+    assert.match(flat, /role":"dialog/);
+    assert.match(flat, /api\.searchChatPlaceholder/);
+    assert.match(flat, /api\.searchChatCount\(count=1\)/);
+    assert.match(flat, /React 状态管理方案/);
+    assert.match(flat, /dsh-dsc-api-search-mark/);
+    assert.match(flat, /Zustand \+ 少量 Context/);
+    assert.equal((flat.match(/dsh-dsc-api-search-row-top/g) || []).length, 1, 'only the matching chat is listed');
+    assert.equal((flat.match(/api\.searchChatCount\(count=1\)/g) || []).length, 1, 'the count matches the rows');
+    assert.match(flat, /api\.searchChatHint/);
+    assert.match(flat, /role":"option/);
+    assert.match(flat, /aria-selected":true/);
+    assert.match(flat, /is-search-target/, 'the jumped-to message is tinted');
+    assert.match(flat, /data-api-message":"a-1"/);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+    stateIndex = 0;
+    states.length = 0;
+  }
 });
 
 test('model picker groups official models and providers, and filters by query', () => {

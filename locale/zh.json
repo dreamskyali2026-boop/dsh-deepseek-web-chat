@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek 网页聊天",
-    "description": "在 Harness 内打开 DeepSeek 网页聊天，或切换到 DeepSeek 官方 API / 自定义服务地址聊天；API 聊天支持图片附件；对话可预览后接力到当前会话。"
+    "description": "在 Harness 内打开 DeepSeek 网页聊天，或切换到 DeepSeek 官方 API / 自定义服务地址聊天；API 聊天支持图片附件与本地对话搜索；对话可预览后接力到当前会话。"
   }
 }

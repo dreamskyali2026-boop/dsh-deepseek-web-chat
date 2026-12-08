@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.12.0';
+    const PLUGIN_VERSION = '3.13.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -117,6 +117,19 @@ window.__ModuleLoader__.load({
     const API_HISTORY_TURNS = 20;
     const API_HISTORY_MAX = 60;
     const API_RETRY_DELAY_MS = 900;
+    // Chat search (V3.13): the sidebar magnifier searches the local API
+    // conversations instead of the embedded page, which owns its own search.
+    const API_SEARCH_RESULT_LIMIT = 20;
+    const API_SEARCH_HIT_LIMIT = 3;
+    const API_SEARCH_TERM_LIMIT = 6;
+    const API_SEARCH_TERM_CHARS = 40;
+    const API_SEARCH_SNIPPET_CHARS = 140;
+    /** Characters scanned per query, so a very long history cannot stall typing. */
+    const API_SEARCH_SCAN_CHARS = 600000;
+    /** How long the jumped-to message stays tinted after opening a search hit. */
+    const API_SEARCH_TARGET_MS = 2400;
+    /** Characters a snippet may start right after, so it never opens mid-word. */
+    const API_SEARCH_BOUNDARY = /[\s，。；：、,.;:!?！？)\]】]/;
     // Image attachments: the composer prepares three renditions of every picture
     // (thumbnail for the transcript, inline copy for custom providers, view copy
     // for the lightbox) and uploads the original-or-downscaled file to the
@@ -2468,6 +2481,17 @@ window.__ModuleLoader__.load({
       'api.emptySide': '还没有对话',
       'api.collapse': '收起侧栏',
       'api.expandSide': '展开侧栏',
+      'api.chatSearch': '搜索聊天',
+      'api.searchChatPlaceholder': '搜索本地对话',
+      'api.searchChatRecent': '最近对话',
+      'api.searchChatCount': '{count} 个相关对话',
+      'api.searchChatEmpty': '还没有可以搜索的对话',
+      'api.searchChatNoResult': '没有找到相关对话',
+      'api.searchChatHint': '↑↓ 选择 · Enter 打开 · Esc 关闭',
+      'api.searchChatHintNoResult': '换个关键词试试 · Esc 关闭',
+      'api.searchChatHintClose': 'Esc 关闭',
+      'api.searchChatBusy': '正在生成回复，稍后再切换对话',
+      'api.close': '关闭',
       'api.group.today': '今天',
       'api.group.yesterday': '昨天',
       'api.group.week': '7 天内',
@@ -3140,6 +3164,17 @@ window.__ModuleLoader__.load({
       'api.emptySide': 'No chats yet',
       'api.collapse': 'Collapse sidebar',
       'api.expandSide': 'Expand sidebar',
+      'api.chatSearch': 'Search chats',
+      'api.searchChatPlaceholder': 'Search local chats',
+      'api.searchChatRecent': 'Recent chats',
+      'api.searchChatCount': 'Results: {count}',
+      'api.searchChatEmpty': 'No chats to search yet',
+      'api.searchChatNoResult': 'No matching chats',
+      'api.searchChatHint': '↑↓ to select · Enter to open · Esc to close',
+      'api.searchChatHintNoResult': 'Try another keyword · Esc to close',
+      'api.searchChatHintClose': 'Esc to close',
+      'api.searchChatBusy': 'A reply is streaming; switch chats when it finishes',
+      'api.close': 'Close',
       'api.group.today': 'Today',
       'api.group.yesterday': 'Yesterday',
       'api.group.week': 'Last 7 days',
@@ -5195,6 +5230,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.dsh-dsc-api-side-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
 .dsh-dsc-api-iconbtn {
   display: inline-flex;
   align-items: center;
@@ -5379,6 +5420,258 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* --------------------------- chat search ----------------------------- */
+.dsh-dsc-api-search {
+  position: absolute;
+  inset: 0;
+  z-index: 800;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 84px 24px 24px;
+  background: rgba(15, 17, 21, 0.32);
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  animation: dsh-dsc-api-search-fade 0.16s var(--ds-ease-in-out);
+}
+.dsh-dsc-api-search-panel {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(600px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 20px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-label-primary);
+  box-shadow:
+    0 0 1px 0 rgba(0, 0, 0, 0.2),
+    0 24px 64px 0 rgba(0, 0, 0, 0.18);
+  animation: dsh-dsc-api-search-pop 0.16s var(--ds-ease-in-out);
+}
+.dsh-dsc-api-search-head {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-dsc-api-search-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-dsc-api-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 32px;
+}
+.dsh-dsc-api-search-input::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-dsc-api-search-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+.dsh-dsc-api-search-close:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-search-label {
+  flex: none;
+  padding: 10px 18px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-dsc-api-search-list {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dsh-dsc-scroll) transparent;
+}
+.dsh-dsc-api-search-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-dsc-api-search-row.is-active {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-search-row.is-disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dsh-dsc-api-search-close:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+.dsh-dsc-api-search-row-top {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+}
+.dsh-dsc-api-search-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dsh-dsc-api-search-row-date {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-dsc-api-search-row-hits {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+}
+.dsh-dsc-api-search-hit {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 19px;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.dsh-dsc-api-search-hit + .dsh-dsc-api-search-hit {
+  margin-top: 3px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+.dsh-dsc-api-search-mark {
+  border-radius: 3px;
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-brand-text);
+  font-weight: 600;
+}
+.dsh-dsc-api-search-empty {
+  padding: 30px 16px 36px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+.dsh-dsc-api-search-foot {
+  flex: none;
+  padding: 9px 18px 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-dsc-api.is-glass .dsh-dsc-api-search-panel {
+  border: 1px solid var(--dsh-dsc-glass-edge);
+  background: var(--dsh-dsc-glass-menu);
+  -webkit-backdrop-filter: var(--dsh-dsc-glass-blur);
+  backdrop-filter: var(--dsh-dsc-glass-blur);
+  box-shadow:
+    var(--dsh-dsc-glass-shadow),
+    inset 0 1px 0 var(--dsh-dsc-glass-glow);
+}
+.dsh-dsc-api.is-narrow .dsh-dsc-api-search {
+  padding: 12px;
+}
+.dsh-dsc-api.is-narrow .dsh-dsc-api-search-panel {
+  max-height: 100%;
+  border-radius: 16px;
+}
+.dsh-dsc-api.is-narrow .dsh-dsc-api-search-head {
+  height: 50px;
+  padding: 0 8px 0 14px;
+}
+.dsh-dsc-api.is-narrow .dsh-dsc-api-search-input {
+  font-size: 14px;
+}
+@keyframes dsh-dsc-api-search-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dsh-dsc-api-search-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+}
+.dsh-dsc-api-turn.is-search-target {
+  border-radius: 16px;
+  animation: dsh-dsc-api-search-target 2.4s var(--ds-ease-in-out);
+}
+.dsh-dsc-api-turn.is-search-target .dsh-dsc-api-bubble,
+.dsh-dsc-api-turn.is-search-target .dsh-dsc-api-answer {
+  border-radius: 16px;
+  animation: dsh-dsc-api-search-target-ring 2.4s var(--ds-ease-in-out);
+}
+.dsh-dsc-api-turn.is-search-target .dsh-dsc-api-bubble {
+  border-radius: 22px;
+}
+@keyframes dsh-dsc-api-search-target {
+  0%,
+  55% {
+    background: var(--dsw-alias-button-ghost-active-fill);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@keyframes dsh-dsc-api-search-target-ring {
+  0%,
+  45% {
+    box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary);
+  }
+  100% {
+    box-shadow: 0 0 0 2px rgba(57, 100, 254, 0);
+  }
 }
 
 /* ------------------------------- main -------------------------------- */
@@ -8548,6 +8841,230 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return order.filter((key) => buckets.get(key).length > 0).map((key) => ({ key, items: buckets.get(key) }));
     }
 
+    // --- chat search (V3.13) --------------------------------------------
+    // The API mode keeps its conversations in localStorage, so the panel owns
+    // the search itself: titles and message text, all terms required, hits
+    // capped per conversation.
+
+    /** @returns the searchable text of one stored API message. */
+    function apiSearchableText(message) {
+      if (message === null || typeof message !== 'object') return '';
+      if (message.role === 'user') return typeof message.text === 'string' ? message.text : '';
+      if (message.role !== 'assistant') return '';
+      // Separate text blocks with a line break so snippets do not glue two
+      // paragraphs into one word; hidden thinking stays out of the index.
+      const parts = [];
+      for (const block of Array.isArray(message.blocks) ? message.blocks : []) {
+        if (block.type === 'text' && typeof block.text === 'string' && block.text !== '') parts.push(block.text);
+      }
+      return parts.join('\n');
+    }
+
+    /**
+     * Move the highlighted search row, wrapping at both ends.
+     * @param current - current index.
+     * @param step - 1 for ArrowDown, -1 for ArrowUp.
+     * @param length - number of rows.
+     * @returns the next index, or 0 when there is nothing to move through.
+     */
+    function apiStepSearchIndex(current, step, length) {
+      const count = Number.isFinite(length) ? Math.floor(length) : 0;
+      if (count <= 0) return 0;
+      const from = Number.isFinite(current) ? Math.floor(current) : 0;
+      const delta = Number.isFinite(step) ? Math.floor(step) : 0;
+      return ((from + delta) % count + count) % count;
+    }
+
+    /**
+     * Split a query into lowercase terms, deduplicated and bounded.
+     * @returns the terms in query order.
+     */
+    function apiSearchTerms(query) {
+      const raw = typeof query === 'string' ? query.toLowerCase() : '';
+      const terms = [];
+      for (const part of raw.split(/\s+/)) {
+        if (part === '' || terms.includes(part)) continue;
+        terms.push(part.length > API_SEARCH_TERM_CHARS ? part.slice(0, API_SEARCH_TERM_CHARS) : part);
+        if (terms.length >= API_SEARCH_TERM_LIMIT) break;
+      }
+      return terms;
+    }
+
+    /**
+     * Split one text into plain and highlighted runs for the terms.
+     * @returns `[{ text, hit }]`, empty for empty text.
+     */
+    function apiSearchSegments(text, terms) {
+      const source = typeof text === 'string' ? text : '';
+      const list = (Array.isArray(terms) ? terms : []).filter(
+        (term) => typeof term === 'string' && term !== '',
+      );
+      if (source === '') return [];
+      if (list.length === 0) return [{ text: source, hit: false }];
+      const lower = source.toLowerCase();
+      const marked = new Array(source.length).fill(false);
+      let found = false;
+      for (const term of list) {
+        let at = lower.indexOf(term);
+        while (at !== -1) {
+          found = true;
+          const stop = Math.min(at + term.length, marked.length);
+          for (let index = at; index < stop; index += 1) marked[index] = true;
+          at = lower.indexOf(term, at + Math.max(1, term.length));
+        }
+      }
+      if (!found) return [{ text: source, hit: false }];
+      const segments = [];
+      let start = 0;
+      for (let index = 1; index <= source.length; index += 1) {
+        if (index === source.length || marked[index] !== marked[start]) {
+          segments.push({ text: source.slice(start, index), hit: marked[start] });
+          start = index;
+        }
+      }
+      return segments;
+    }
+
+    /**
+     * Flatten one Markdown message into snippet text: links keep their label,
+     * emphasis and code markers drop, code fences, headings, quotes and list
+     * markers go. Search matching still runs on the raw text.
+     */
+    function apiSearchPlainText(text) {
+      const source = typeof text === 'string' ? text : '';
+      if (source === '') return '';
+      return source
+        .replace(/```[a-zA-Z0-9_+-]*\n?([\s\S]*?)```/g, '$1')
+        .replace(/```/g, '')
+        .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+        .replace(/`([^`\n]+)`/g, '$1')
+        .replace(/(\*\*|__)([^*_\n]+)\1/g, '$2')
+        .replace(/(^|[\s(])([*_])([^*_\n]+)\2(?=[\s).,!?:;，。！？；：]|$)/g, '$1$3')
+        .replace(/^[ \t]*#{1,6}[ \t]+/gm, '')
+        .replace(/^[ \t]*>[ \t]?/gm, '')
+        .replace(/^[ \t]*[-*+][ \t]+/gm, '')
+        .replace(/^[ \t]*(?:\|?[ \t]*:?-+:?[ \t]*\|?[ \t]*)+$/gm, '')
+        .replace(/^[ \t]*(?:\|.*\|)[ \t]*$/gm, (line) => line.replace(/\|/g, ' ').trim())
+        .replace(/\s+/g, ' ')
+        .trim();
+    }
+
+    /**
+     * Cut one readable snippet around the earliest match, keeping whole
+     * surrogate pairs and collapsing line breaks to single spaces.
+     */
+    function apiSearchSnippet(text, terms) {
+      const source = apiSearchPlainText(text);
+      if (source === '') return '';
+      const lower = source.toLowerCase();
+      let match = -1;
+      for (const term of Array.isArray(terms) ? terms : []) {
+        if (typeof term !== 'string' || term === '') continue;
+        const at = lower.indexOf(term);
+        if (at !== -1 && (match === -1 || at < match)) match = at;
+      }
+      const isLowSurrogate = (code) => code >= 0xdc00 && code <= 0xdfff;
+      let start = Math.max(0, (match === -1 ? 0 : match) - 32);
+      let end = Math.min(source.length, start + API_SEARCH_SNIPPET_CHARS);
+      if (end - start < API_SEARCH_SNIPPET_CHARS) start = Math.max(0, end - API_SEARCH_SNIPPET_CHARS);
+      // Start on a word boundary when one is close, so the snippet does not open
+      // on the tail of a word it cut in half.
+      if (start > 0 && match > start) {
+        const limit = Math.min(match, start + 16);
+        for (let index = start; index < limit; index += 1) {
+          if (API_SEARCH_BOUNDARY.test(source[index])) {
+            start = index + 1;
+            break;
+          }
+        }
+      }
+      if (start > 0 && isLowSurrogate(source.charCodeAt(start))) start += 1;
+      if (end < source.length && isLowSurrogate(source.charCodeAt(end))) end -= 1;
+      return (start > 0 ? '…' : '') + source.slice(start, end) + (end < source.length ? '…' : '');
+    }
+
+    /** @returns the newest sessions as search rows, for the empty query state. */
+    function apiRecentSessions(sessions, limit = API_SEARCH_RESULT_LIMIT) {
+      const cap = Math.max(1, Math.min(API_SESSION_LIMIT, Number.isFinite(limit) ? Math.round(limit) : API_SEARCH_RESULT_LIMIT));
+      return (Array.isArray(sessions) ? sessions : [])
+        .filter((session) => session !== null && typeof session === 'object' && typeof session.id === 'string')
+        .slice()
+        .sort((left, right) => (right.updatedAt || 0) - (left.updatedAt || 0))
+        .slice(0, cap)
+        .map((session) => ({
+          id: session.id,
+          title: typeof session.title === 'string' ? session.title : '',
+          updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : 0,
+          titleHit: false,
+          hits: [],
+        }));
+    }
+
+    /**
+     * Search local API conversations by title and message text. Every term must
+     * appear somewhere in the conversation; rows with a title hit come first,
+     * then the most recent.
+     * @returns rows shaped for the search dialog.
+     */
+    function apiSearchSessions(sessions, query, limit = API_SEARCH_RESULT_LIMIT) {
+      const terms = apiSearchTerms(query);
+      if (terms.length === 0) return [];
+      const cap = Math.max(1, Math.min(API_SESSION_LIMIT, Number.isFinite(limit) ? Math.round(limit) : API_SEARCH_RESULT_LIMIT));
+      const rows = [];
+      let budget = API_SEARCH_SCAN_CHARS;
+      for (const session of Array.isArray(sessions) ? sessions : []) {
+        if (session === null || typeof session !== 'object' || typeof session.id !== 'string') continue;
+        if (budget <= 0) break;
+        const title = typeof session.title === 'string' ? session.title : '';
+        const titleLower = title.toLowerCase();
+        const missing = new Set(terms);
+        let titleHit = false;
+        const hits = [];
+        for (const message of Array.isArray(session.messages) ? session.messages : []) {
+          if (missing.size === 0 && hits.length >= API_SEARCH_HIT_LIMIT) break;
+          const text = apiSearchableText(message);
+          if (text === '') continue;
+          budget -= text.length;
+          const lower = text.toLowerCase();
+          let matched = false;
+          for (const term of terms) {
+            if (lower.indexOf(term) !== -1) {
+              missing.delete(term);
+              matched = true;
+            }
+          }
+          if (!matched) continue;
+          if (hits.length < API_SEARCH_HIT_LIMIT) {
+            hits.push({
+              messageId: typeof message.id === 'string' ? message.id : '',
+              role: message.role,
+              text: apiSearchSnippet(text, terms),
+            });
+          }
+          if (budget <= 0) break;
+        }
+        for (const term of terms) {
+          if (titleLower.indexOf(term) !== -1) {
+            titleHit = true;
+            missing.delete(term);
+          }
+        }
+        if (missing.size > 0) continue;
+        rows.push({
+          id: session.id,
+          title,
+          updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : 0,
+          titleHit,
+          hits,
+        });
+      }
+      rows.sort(
+        (left, right) =>
+          Number(right.titleHit) - Number(left.titleHit) || (right.updatedAt || 0) - (left.updatedAt || 0),
+      );
+      return rows.slice(0, cap);
+    }
+
     /** One panel-local chat surface backed by the official API. */
     function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true }) {
       const [store, setStore] = React.useState(() => loadApiStore());
@@ -8587,6 +9104,17 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const dragDepthRef = React.useRef(0);
       const [attachNotice, setAttachNotice] = React.useState('');
       const [viewer, setViewer] = React.useState(null);
+      // Chat search: the dialog, its query, the highlighted row and the message
+      // to scroll to after opening a hit. Kept after every earlier state so the
+      // existing panels keep their positions.
+      const [searchOpen, setSearchOpen] = React.useState(false);
+      const [searchQuery, setSearchQuery] = React.useState('');
+      const [searchIndex, setSearchIndex] = React.useState(0);
+      const [searchTarget, setSearchTarget] = React.useState('');
+      const searchInputRef = React.useRef(null);
+      const searchListRef = React.useRef(null);
+      const searchButtonRef = React.useRef(null);
+      const searchCloseRef = React.useRef(null);
 
       const updateDraftFiles = React.useCallback((updater) => {
         setDraftFiles((previous) => {
@@ -8737,6 +9265,71 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         document.addEventListener('keydown', onKeyDown, true);
         return () => document.removeEventListener('keydown', onKeyDown, true);
       }, [viewer]);
+
+      // The search dialog focuses its field when opened and closes on Escape
+      // before the panel's own Escape handling can close the whole panel.
+      React.useEffect(() => {
+        if (searchOpen !== true) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setSearchOpen(false);
+          setSearchQuery('');
+          setSearchIndex(0);
+          const button = searchButtonRef.current;
+          if (button !== null && typeof button.focus === 'function') {
+            // Same target as closeSearch: Esc must not drop focus on the body.
+            setTimeout(() => {
+              try {
+                button.focus();
+              } catch (cause) {
+                /* The panel may have been unmounted while closing. */
+              }
+            }, 0);
+          }
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        const timer = setTimeout(() => {
+          if (searchInputRef.current !== null) searchInputRef.current.focus();
+        }, 0);
+        return () => {
+          document.removeEventListener('keydown', onKeyDown, true);
+          clearTimeout(timer);
+        };
+      }, [searchOpen]);
+
+      // Keep the highlighted result visible while the arrow keys move it.
+      React.useEffect(() => {
+        if (searchOpen !== true) return;
+        const list = searchListRef.current;
+        if (list === null || list.children === undefined) return;
+        const node = list.children[searchIndex];
+        if (node !== undefined && node !== null && typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ block: 'nearest' });
+        }
+      }, [searchIndex, searchOpen]);
+
+      // Open the conversation, then bring the matching message into view and
+      // tint it briefly so the reader sees where the hit landed.
+      React.useEffect(() => {
+        if (searchTarget === '') return undefined;
+        const scrollTimer = setTimeout(() => {
+          const list = listRef.current;
+          const node =
+            list !== null && typeof list.querySelector === 'function'
+              ? list.querySelector('[data-api-message="' + searchTarget + '"]')
+              : null;
+          if (node !== null && typeof node.scrollIntoView === 'function') {
+            node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+        }, 60);
+        const clearTimer = setTimeout(() => setSearchTarget(''), API_SEARCH_TARGET_MS);
+        return () => {
+          clearTimeout(scrollTimer);
+          clearTimeout(clearTimer);
+        };
+      }, [searchTarget, store.activeId]);
 
       // Streaming and the growing composer both change the content height; keep
       // following the reply the way the official transcript does.
@@ -9703,6 +10296,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 
       const messages = activeSession === null ? [] : activeSession.messages;
       const groups = apiGroupSessions(store.sessions, Date.now());
+      // Search is computed only while the dialog is open; the empty query lists
+      // recent conversations the way the official search panel does.
+      const searchTerms = searchOpen === true ? apiSearchTerms(searchQuery) : [];
+      const searchRows =
+        searchOpen !== true
+          ? []
+          : searchQuery.trim() === ''
+            ? apiRecentSessions(store.sessions, API_SEARCH_RESULT_LIMIT)
+            : apiSearchSessions(store.sessions, searchQuery, API_SEARCH_RESULT_LIMIT);
       const providerLabel =
         currentProvider === null || currentProvider.builtin === true
           ? t('settings.apiProvider.official')
@@ -9785,6 +10387,220 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           : null;
 
       const title = activeSession !== null && activeSession.title !== '' ? activeSession.title : t('api.untitled');
+
+      /**
+       * Close the dialog and hand the keyboard position back to the button that
+       * opened it, so Esc does not drop focus on the document body.
+       * @param restoreFocus - false when the caller will move focus elsewhere.
+       */
+      const closeSearch = (restoreFocus = true) => {
+        setSearchOpen(false);
+        setSearchQuery('');
+        setSearchIndex(0);
+        if (restoreFocus !== true) return;
+        const button = searchButtonRef.current;
+        if (button === null || typeof button.focus !== 'function') return;
+        setTimeout(() => {
+          try {
+            button.focus();
+          } catch (cause) {
+            /* The panel may have been unmounted while closing. */
+          }
+        }, 0);
+      };
+
+      /** Open one search row: switch conversation and jump to its first hit. */
+      const openSearchRow = (row) => {
+        if (row === null || row === undefined) return;
+        // Switching chats mid-stream is blocked everywhere else too.
+        if (busyRef.current) return;
+        const target = row.hits.length > 0 ? row.hits[0].messageId : '';
+        closeSearch();
+        selectSession(row.id);
+        if (target !== '') setSearchTarget(target);
+      };
+
+      const onSearchKeyDown = (event) => {
+        const composing =
+          event.nativeEvent !== undefined &&
+          event.nativeEvent !== null &&
+          event.nativeEvent.isComposing === true;
+        if (composing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeSearch();
+          return;
+        }
+        // Only the field and the close button are tabbable; results move with
+        // the arrow keys, so Tab cannot land on a row that Enter ignores.
+        if (event.key === 'Tab') {
+          const input = searchInputRef.current;
+          const close = searchCloseRef.current;
+          if (input === null || close === null) return;
+          event.preventDefault();
+          const active = typeof document !== 'undefined' ? document.activeElement : null;
+          if (active === input) close.focus();
+          else input.focus();
+          return;
+        }
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (searchRows.length === 0) return;
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          setSearchIndex((previous) => apiStepSearchIndex(previous, step, searchRows.length));
+          return;
+        }
+        if (event.key === 'Enter') {
+          const close = searchCloseRef.current;
+          const onClose = close !== null && typeof document !== 'undefined' && document.activeElement === close;
+          event.preventDefault();
+          event.stopPropagation();
+          if (onClose) closeSearch();
+          else openSearchRow(searchRows[searchIndex]);
+        }
+      };
+
+      /** Render text with the query terms marked, like the official search. */
+      const highlightText = (text, terms) =>
+        apiSearchSegments(text, terms).map((segment, index) =>
+          segment.hit
+            ? h('mark', { key: index, className: 'dsh-dsc-api-search-mark' }, segment.text)
+            : segment.text,
+        );
+
+      const searchRowDate = (timestamp) => t('api.group.' + apiSessionGroupKey(timestamp, Date.now()));
+
+      const searchDialog =
+        searchOpen !== true
+          ? null
+          : h(
+              'div',
+              {
+                className: 'dsh-dsc-api-search',
+                onMouseDown: (event) => {
+                  if (event.target === event.currentTarget) closeSearch();
+                },
+              },
+              h(
+                'div',
+                {
+                  className: 'dsh-dsc-api-search-panel',
+                  role: 'dialog',
+                  'aria-modal': 'true',
+                  'aria-label': t('api.chatSearch'),
+                  onKeyDown: onSearchKeyDown,
+                },
+                h(
+                  'div',
+                  { className: 'dsh-dsc-api-search-head' },
+                  h('span', { className: 'dsh-dsc-api-search-icon' }, h(SearchGlyph, { size: 17 })),
+                  h('input', {
+                    ref: searchInputRef,
+                    type: 'text',
+                    className: 'dsh-dsc-api-search-input',
+                    value: searchQuery,
+                    placeholder: t('api.searchChatPlaceholder'),
+                    'aria-label': t('api.chatSearch'),
+                    spellCheck: false,
+                    autoComplete: 'off',
+                    onChange: (event) => {
+                      setSearchQuery(event.target.value);
+                      setSearchIndex(0);
+                    },
+                  }),
+                  h(
+                    'button',
+                    {
+                      ref: searchCloseRef,
+                      type: 'button',
+                      className: 'dsh-dsc-api-search-close',
+                      title: t('api.close'),
+                      'aria-label': t('api.close'),
+                      onClick: closeSearch,
+                    },
+                    h(CloseGlyph, { size: 14 }),
+                  ),
+                ),
+                searchRows.length === 0
+                  ? null
+                  : h(
+                      'div',
+                      { className: 'dsh-dsc-api-search-label' },
+                      searchQuery.trim() === ''
+                        ? t('api.searchChatRecent')
+                        : t('api.searchChatCount', { count: searchRows.length }),
+                    ),
+                h(
+                  'div',
+                  {
+                    className: 'dsh-dsc-api-search-list',
+                    ref: searchListRef,
+                    role: 'listbox',
+                    'aria-label': t('api.chatSearch'),
+                  },
+                  searchRows.length === 0
+                    ? h(
+                        'div',
+                        { className: 'dsh-dsc-api-search-empty' },
+                        t(searchQuery.trim() === '' ? 'api.searchChatEmpty' : 'api.searchChatNoResult'),
+                      )
+                    : searchRows.map((row, index) =>
+                        h(
+                          'button',
+                          {
+                            key: row.id,
+                            type: 'button',
+                            role: 'option',
+                            tabIndex: -1,
+                            'aria-selected': index === searchIndex,
+                            'aria-disabled': busy === true,
+                            className:
+                              'dsh-dsc-api-search-row' +
+                              (index === searchIndex ? ' is-active' : '') +
+                              (busy === true ? ' is-disabled' : ''),
+                            onMouseEnter: () => setSearchIndex(index),
+                            onClick: () => openSearchRow(row),
+                          },
+                          h(
+                            'span',
+                            { className: 'dsh-dsc-api-search-row-top' },
+                            h(
+                              'span',
+                              { className: 'dsh-dsc-api-search-row-title' },
+                              highlightText(row.title === '' ? t('api.untitled') : row.title, searchTerms),
+                            ),
+                            h('span', { className: 'dsh-dsc-api-search-row-date' }, searchRowDate(row.updatedAt)),
+                          ),
+                          row.hits.length > 0
+                            ? h(
+                                'span',
+                                { className: 'dsh-dsc-api-search-row-hits' },
+                                row.hits.slice(0, 2).map((hit) =>
+                                  h(
+                                    'span',
+                                    { key: hit.messageId, className: 'dsh-dsc-api-search-hit' },
+                                    highlightText(hit.text, searchTerms),
+                                  ),
+                                ),
+                              )
+                            : null,
+                        ),
+                      ),
+                ),
+                h(
+                  'div',
+                  { className: 'dsh-dsc-api-search-foot' },
+                  busy === true
+                    ? t('api.searchChatBusy')
+                    : searchRows.length > 0
+                      ? t('api.searchChatHint')
+                      : searchQuery.trim() === ''
+                        ? t('api.searchChatHintClose')
+                        : t('api.searchChatHintNoResult'),
+                ),
+              ),
+            );
 
       const sidebarToggle =
         sideOpen === true
@@ -10103,7 +10919,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             'div',
             {
               key: message.id,
-              className: 'dsh-dsc-api-turn is-user' + (index === 0 ? ' is-first' : ''),
+              className:
+                'dsh-dsc-api-turn is-user' +
+                (index === 0 ? ' is-first' : '') +
+                (message.id === searchTarget ? ' is-search-target' : ''),
+              'data-api-message': message.id,
             },
             h(
               'div',
@@ -10156,7 +10976,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         const reasoning = settings.apiShowReasoning === true && thinking.length > 0;
         return h(
           'div',
-          { key: message.id, className: 'dsh-dsc-api-turn is-assistant' },
+          {
+            key: message.id,
+            className:
+              'dsh-dsc-api-turn is-assistant' + (message.id === searchTarget ? ' is-search-target' : ''),
+            'data-api-message': message.id,
+          },
           h(
             'div',
             { className: 'dsh-dsc-api-answer' },
@@ -10439,15 +11264,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 h('span', { className: 'dsh-dsc-api-brand-text' }, 'deepseek'),
               ),
               h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsh-dsc-api-iconbtn is-tertiary',
-                  title: t('api.collapse'),
-                  'aria-label': t('api.collapse'),
-                  onClick: () => setSideOpen(false),
-                },
-                h(SidebarGlyph, { size: 16 }),
+                'div',
+                { className: 'dsh-dsc-api-side-actions' },
+                h(
+                  'button',
+                  {
+                    ref: searchButtonRef,
+                    type: 'button',
+                    className: 'dsh-dsc-api-iconbtn is-tertiary',
+                    title: t('api.chatSearch'),
+                    'aria-label': t('api.chatSearch'),
+                    'aria-haspopup': 'dialog',
+                    'aria-expanded': searchOpen === true,
+                    onClick: () => {
+                      setSearchOpen(true);
+                      setSearchIndex(0);
+                    },
+                  },
+                  h(SearchGlyph, { size: 16 }),
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'dsh-dsc-api-iconbtn is-tertiary',
+                    title: t('api.collapse'),
+                    'aria-label': t('api.collapse'),
+                    onClick: () => setSideOpen(false),
+                  },
+                  h(SidebarGlyph, { size: 16 }),
+                ),
               ),
             ),
             h(
@@ -10529,6 +11375,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             messages.length === 0 ? welcome : conversation,
           ),
         ),
+        searchDialog,
         viewer !== null
           ? h(
               'div',
@@ -10888,6 +11735,27 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           strokeWidth: 1.6,
         }),
         h('path', { d: 'M9.5 4.5v15', stroke: 'currentColor', strokeWidth: 1.6 }),
+      );
+    }
+
+    /** Magnifier that mirrors the search button in the official sidebar. */
+    function SearchGlyph({ size = 16 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, focusable: false },
+        h('circle', {
+          cx: 6.9,
+          cy: 6.9,
+          r: 4.55,
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+        }),
+        h('path', {
+          d: 'M10.3 10.3 13.7 13.7',
+          stroke: 'currentColor',
+          strokeWidth: 1.5,
+          strokeLinecap: 'round',
+        }),
       );
     }
 
@@ -19650,6 +20518,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         filterApiModelGroups,
         apiGroupSessions,
         apiSessionGroupKey,
+        apiSearchableText,
+        apiStepSearchIndex,
+        apiSearchTerms,
+        apiSearchSegments,
+        apiSearchSnippet,
+        apiSearchPlainText,
+        apiRecentSessions,
+        apiSearchSessions,
+        API_SEARCH_RESULT_LIMIT,
+        API_SEARCH_SCAN_CHARS,
         apiCustomModelList,
         normalizeCustomModelId,
         isRetryableApiError,
