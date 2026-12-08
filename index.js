@@ -26,13 +26,14 @@ const QUERY_TIMEOUT_MS = 8000;
 
 /** Authenticated routes the Client half uses for the API chat mode. */
 const CHAT_ROUTE_PATH = '/api/deepseek-web-chat.chat';
+const FILE_ROUTE_PATH = '/api/deepseek-web-chat.file';
 const MODELS_ROUTE_PATH = '/api/deepseek-web-chat.models';
 const KEY_ROUTE_PATH = '/api/deepseek-web-chat.key';
 const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
 const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.11.0';
+const HOST_VERSION = '3.12.0';
 /** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
 const TITLE_TIMEOUT_MS = 40000;
 /** Longest title accepted from the model. */
@@ -67,6 +68,10 @@ const TITLE_STABILITY_PROMPT = [
 const DEEPSEEK_API_ORIGIN = 'https://api.deepseek.com';
 const DEEPSEEK_MESSAGES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/messages';
 const DEEPSEEK_MODELS_URL = DEEPSEEK_API_ORIGIN + '/models';
+/** Anthropic-compatible Files API used for image attachments. */
+const DEEPSEEK_FILES_URL = DEEPSEEK_API_ORIGIN + '/anthropic/v1/files';
+/** Required by the compatible Files API and by any `image.source.type = file` reference. */
+const FILES_BETA = 'files-api-2025-04-14';
 /** Credential reference shared with the Harness DeepSeek card. */
 const API_KEY_REF = 'DEEPSEEK_API_KEY';
 /** Plugin-owned key record; when present it overrides the shared reference. */
@@ -79,10 +84,24 @@ const MAX_PROVIDER_NAME_CHARS = 40;
 const MAX_PROVIDER_MODELS = 20;
 /** The official demo's one-line identity prompt; keeping it short is what makes API chat fast. */
 const API_SYSTEM_PROMPT = '该助手为DeepSeek，由深度求索公司创造。';
-/** Largest chat request accepted from the Client half. */
-const MAX_CHAT_BODY_BYTES = 1500000;
+/** Largest chat request accepted from the Client half (images travel as base64). */
+const MAX_CHAT_BODY_BYTES = 32 * 1024 * 1024;
 /** Largest total text carried by one chat request. */
 const MAX_CHAT_CHARS = 400000;
+/** Image formats the official API accepts; the declared media type must match. */
+const IMAGE_MEDIA_TYPES = Object.freeze(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+const IMAGE_MEDIA_SET = new Set(IMAGE_MEDIA_TYPES);
+/** Files API ids look like `file-api-xxxxxxxxxxxxxxxx`. */
+const FILE_ID_PATTERN = /^file-api-[A-Za-z0-9_-]{4,100}$/;
+/** Per-image base64 budget, well under the API's 32 MiB inline limit. */
+const MAX_IMAGE_BASE64_CHARS = 9 * 1024 * 1024;
+/** Bounds for one chat request that carries images. */
+const MAX_CHAT_IMAGES = 64;
+const MAX_CHAT_IMAGE_CHARS = 24 * 1024 * 1024;
+/** Largest raw image accepted by the upload route. */
+const MAX_UPLOAD_BYTES = 24 * 1024 * 1024;
+/** Longest file name forwarded to the Files API. */
+const MAX_UPLOAD_NAME_CHARS = 120;
 /** Bound for the optional date/context system note on custom providers. */
 const MAX_SYSTEM_CHARS = 2000;
 /** Largest message count in one chat request. */
@@ -119,6 +138,16 @@ export function apply(ctx) {
         fetch: (request) => handleChatRequest(ctx, request),
       }),
     'deepseek-web-chat: api chat route',
+  );
+  ctx.effect(
+    () =>
+      ctx.connection.fetch.register({
+        path: FILE_ROUTE_PATH,
+        methods: ['POST'],
+        requestBody: 'buffered',
+        fetch: (request) => handleFileUploadRequest(ctx, request),
+      }),
+    'deepseek-web-chat: api file upload route',
   );
   ctx.effect(
     () =>
@@ -709,6 +738,8 @@ async function handleChatRequest(ctx, request) {
   } else {
     headers['x-api-key'] = keyValue;
     headers['anthropic-version'] = '2023-06-01';
+    // Required as soon as a message references a file uploaded through Files API.
+    if (payloadHasFileImages(payload)) headers['anthropic-beta'] = FILES_BETA;
   }
 
   let upstream;
@@ -766,6 +797,150 @@ async function handleChatRequest(ctx, request) {
       'x-accel-buffering': 'no',
     },
   });
+}
+
+/**
+ * Upload one image to the official Files API so a chat message can reference it
+ * by id. The browser sends the raw bytes and only this process sees the key.
+ * @param ctx - Host plugin context.
+ * @param request - buffered POST request whose body is the image.
+ * @returns `{ ok, id, name, size }` or a small JSON failure.
+ */
+async function handleFileUploadRequest(ctx, request) {
+  if (typeof globalThis.fetch !== 'function') return failure(503, 'unsupported');
+  if (typeof FormData !== 'function' || typeof Blob !== 'function') return failure(503, 'unsupported');
+  const upload = await readUploadBytes(request);
+  if (upload.tooLarge === true) return failure(413, 'too-large');
+  if (upload.bytes === null) return failure(400, 'invalid-request');
+  const bytes = upload.bytes;
+  const mime = sniffImageMime(bytes);
+  if (mime === '') return failure(400, 'unsupported-image');
+  const name = uploadFileName(request, mime);
+
+  const key = await resolveApiKey(ctx);
+  if (key.unsupported === true) return failure(503, 'unsupported');
+  if (key.missing === true) return failure(401, 'key-missing');
+
+  // A fresh form per attempt: a FormData body cannot be sent twice.
+  const post = (keyValue) => {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: mime }), name);
+    return globalThis.fetch(DEEPSEEK_FILES_URL, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'x-api-key': keyValue,
+        'anthropic-beta': FILES_BETA,
+      },
+      body: form,
+      redirect: 'error',
+      signal: request.signal,
+    });
+  };
+
+  let upstream;
+  try {
+    upstream = await post(key.value);
+    const alternate = typeof key.alternate === 'string' ? key.alternate : '';
+    if (upstream.status === 401 && alternate !== '' && alternate !== key.value) {
+      await upstream.body?.cancel().catch(() => {});
+      upstream = await post(alternate);
+    }
+  } catch (error) {
+    if (request.signal.aborted) return failure(499, 'aborted');
+    return failure(502, 'network');
+  }
+  if (!upstream.ok) {
+    const text = await upstream.text().catch(() => '');
+    return upstreamFailure(upstream.status, text);
+  }
+  let data = null;
+  try {
+    data = await upstream.json();
+  } catch (error) {
+    return failure(502, 'protocol');
+  }
+  const id = data !== null && typeof data === 'object' && typeof data.id === 'string' ? data.id : '';
+  if (!FILE_ID_PATTERN.test(id)) return failure(502, 'protocol');
+  return Response.json(
+    { ok: true, id, name, size: bytes.byteLength },
+    { headers: { 'cache-control': 'no-store' } },
+  );
+}
+
+/**
+ * Read the raw image sent to the upload route.
+ * @param request - buffered request.
+ * @returns `{ bytes, tooLarge }`; `bytes` is null when the body is empty or unreadable.
+ */
+async function readUploadBytes(request) {
+  try {
+    const declared = Number(request.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) return { tooLarge: true, bytes: null };
+    const buffer = await request.arrayBuffer();
+    if (buffer.byteLength > MAX_UPLOAD_BYTES) return { tooLarge: true, bytes: null };
+    if (buffer.byteLength === 0) return { tooLarge: false, bytes: null };
+    return { tooLarge: false, bytes: new Uint8Array(buffer) };
+  } catch (error) {
+    return { tooLarge: false, bytes: null };
+  }
+}
+
+/**
+ * Keep the browser-supplied display name, but force a safe extension.
+ * @param request - upload request carrying `x-file-name`.
+ * @param mime - sniffed media type.
+ * @returns a bounded file name.
+ */
+function uploadFileName(request, mime) {
+  let raw = '';
+  try {
+    raw = decodeURIComponent(String(request.headers.get('x-file-name') || ''));
+  } catch (error) {
+    raw = '';
+  }
+  const name = raw
+    .replace(/[\u0000-\u001f\u007f/\\]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_UPLOAD_NAME_CHARS);
+  // Force the extension the bytes actually are; the browser-supplied one may lie.
+  const ext = mime === 'image/jpeg' ? 'jpg' : mime.slice('image/'.length);
+  const base = name.replace(/\.[A-Za-z0-9]{1,8}$/u, '').replace(/[. ]+$/u, '').trim();
+  return (base === '' ? 'image' : base) + '.' + ext;
+}
+
+/**
+ * Detect an accepted image format from its magic bytes, ignoring file names.
+ * @param bytes - uploaded image bytes.
+ * @returns the media type, or an empty string when unsupported.
+ */
+function sniffImageMime(bytes) {
+  if (bytes === null || bytes === undefined || bytes.length < 4) return '';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  if (bytes.length >= 6) {
+    const head = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]);
+    if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
+  }
+  if (bytes.length >= 12) {
+    const riff = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+    const webp = String.fromCharCode(bytes[8], bytes[9], bytes[10], bytes[11]);
+    if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp';
+  }
+  return '';
 }
 
 /**
@@ -947,13 +1122,30 @@ function normalizeChatPayload(raw) {
   if (!Array.isArray(raw.messages) || raw.messages.length === 0 || raw.messages.length > MAX_CHAT_MESSAGES) return null;
   const messages = [];
   let chars = 0;
+  let images = 0;
+  let imageChars = 0;
+  let fileImages = 0;
   for (const item of raw.messages) {
     const message = normalizeChatMessage(item);
     if (message === null) return null;
     chars += contentTextLength(message.content);
     if (chars > MAX_CHAT_CHARS) return null;
+    if (Array.isArray(message.content)) {
+      for (const block of message.content) {
+        if (block.type !== 'image') continue;
+        images += 1;
+        if (images > MAX_CHAT_IMAGES) return null;
+        if (block.source.type === 'file') fileImages += 1;
+        else {
+          imageChars += block.source.data.length;
+          if (imageChars > MAX_CHAT_IMAGE_CHARS) return null;
+        }
+      }
+    }
     messages.push(message);
   }
+  // A custom endpoint has no Files API, so a `file` reference would be invalid.
+  if (providerId !== 'official' && fileImages > 0) return null;
   const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
   return {
     providerId,
@@ -1014,7 +1206,8 @@ function customMessagesUrl(baseUrl, protocol) {
 }
 
 /**
- * Validate one message from the Client half. Only text is accepted in V2.5.
+ * Validate one message from the Client half: text plus, for user messages,
+ * image blocks (Files API reference or inline base64).
  * @param raw - candidate message.
  * @returns the normalized message, or null.
  */
@@ -1028,7 +1221,7 @@ function normalizeChatMessage(raw) {
     return { role, content: text };
   }
   if (role === 'assistant') {
-    const blocks = normalizeTextBlocks(raw.content);
+    const blocks = normalizeContentBlocks(raw.content, false);
     return blocks === null ? null : { role, content: blocks };
   }
   if (role === 'user') {
@@ -1036,7 +1229,7 @@ function normalizeChatMessage(raw) {
       if (raw.content.length > MAX_CHAT_CHARS) return null;
       return { role, content: raw.content };
     }
-    const blocks = normalizeTextBlocks(raw.content);
+    const blocks = normalizeContentBlocks(raw.content, true);
     return blocks === null ? null : { role, content: blocks };
   }
   return null;
@@ -1044,27 +1237,64 @@ function normalizeChatMessage(raw) {
 
 /**
  * @param content - candidate content block array.
- * @returns the text blocks without empty entries, or null when unsupported.
+ * @param allowImages - whether image blocks are accepted (user turns only).
+ * @returns the blocks without empty text entries, or null when unsupported.
  */
-function normalizeTextBlocks(content) {
-  if (!Array.isArray(content) || content.length === 0 || content.length > 50) return null;
+function normalizeContentBlocks(content, allowImages) {
+  if (!Array.isArray(content) || content.length === 0 || content.length > 100) return null;
   const blocks = [];
   for (const block of content) {
-    if (block === null || typeof block !== 'object') return null;
-    if (block.type !== 'text' || typeof block.text !== 'string') return null;
-    if (block.text !== '') blocks.push({ type: 'text', text: block.text });
+    if (block === null || typeof block !== 'object' || Array.isArray(block)) return null;
+    if (block.type === 'text' && typeof block.text === 'string') {
+      if (block.text !== '') blocks.push({ type: 'text', text: block.text });
+      continue;
+    }
+    if (allowImages === true && block.type === 'image') {
+      const image = normalizeImageBlock(block);
+      if (image === null) return null;
+      blocks.push(image);
+      continue;
+    }
+    return null;
   }
   return blocks.length === 0 ? null : blocks;
 }
 
 /**
- * @param content - string or text block array.
- * @returns total visible character count.
+ * Validate one Anthropic-shaped image block. The Client half always sends this
+ * shape; the Host converts it for OpenAI-style protocols.
+ * @param block - `{ type: 'image', source }`.
+ * @returns the normalized block, or null.
+ */
+function normalizeImageBlock(block) {
+  const source = block.source;
+  if (source === null || typeof source !== 'object' || Array.isArray(source)) return null;
+  if (source.type === 'file') {
+    if (typeof source.file_id !== 'string' || !FILE_ID_PATTERN.test(source.file_id)) return null;
+    return { type: 'image', source: { type: 'file', file_id: source.file_id } };
+  }
+  if (source.type === 'base64') {
+    if (!IMAGE_MEDIA_SET.has(source.media_type)) return null;
+    if (typeof source.data !== 'string') return null;
+    const data = source.data.replace(/\s+/g, '');
+    if (data.length < 24 || data.length > MAX_IMAGE_BASE64_CHARS) return null;
+    if (data.length % 4 !== 0) return null;
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return null;
+    return { type: 'image', source: { type: 'base64', media_type: source.media_type, data } };
+  }
+  return null;
+}
+
+/**
+ * @param content - string or content block array.
+ * @returns total visible text character count (images cost no text budget).
  */
 function contentTextLength(content) {
   if (typeof content === 'string') return content.length;
   let total = 0;
-  for (const block of content) total += block.text.length;
+  for (const block of content) {
+    if (block.type === 'text') total += block.text.length;
+  }
   return total;
 }
 
@@ -1118,7 +1348,7 @@ function buildUpstreamRequest(payload, provider) {
       if (payload.search === true) body.web_search_options = {};
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     } else if (protocol === 'openai-responses') {
-      body = { model: payload.model, input: toOpenAiMessages(messages), stream: true };
+      body = { model: payload.model, input: toResponsesInput(messages), stream: true };
       if (payload.system !== '') body.instructions = payload.system;
       body.reasoning = { effort: payload.thinking === true ? 'high' : 'none' };
       if (payload.search === true) body.tools = [{ type: 'web_search' }];
@@ -1137,14 +1367,65 @@ function buildUpstreamRequest(payload, provider) {
 }
 
 /**
- * @param messages - normalized text messages without reminders.
- * @returns OpenAI chat message objects.
+ * @param block - normalized image block with a base64 source.
+ * @returns a `data:` URL for OpenAI-style protocols.
+ */
+function imageDataUrl(block) {
+  return 'data:' + block.source.media_type + ';base64,' + block.source.data;
+}
+
+/**
+ * @param messages - normalized messages without reminders.
+ * @returns Chat Completions message objects; images become `image_url` blocks.
  */
 function toOpenAiMessages(messages) {
-  return messages.map((message) => ({
-    role: message.role === 'assistant' ? 'assistant' : 'user',
-    content: typeof message.content === 'string' ? message.content : message.content.map((block) => block.text).join(''),
-  }));
+  return messages.map((message) => {
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    if (typeof message.content === 'string') return { role, content: message.content };
+    const hasImage = message.content.some((block) => block.type === 'image');
+    if (!hasImage) return { role, content: message.content.map((block) => block.text).join('') };
+    return {
+      role,
+      content: message.content.map((block) =>
+        block.type === 'text'
+          ? { type: 'text', text: block.text }
+          : { type: 'image_url', image_url: { url: imageDataUrl(block) } },
+      ),
+    };
+  });
+}
+
+/**
+ * @param messages - normalized messages without reminders.
+ * @returns Responses API input items; images become `input_image` blocks.
+ */
+function toResponsesInput(messages) {
+  return messages.map((message) => {
+    const role = message.role === 'assistant' ? 'assistant' : 'user';
+    if (typeof message.content === 'string') return { role, content: message.content };
+    const hasImage = message.content.some((block) => block.type === 'image');
+    if (!hasImage) return { role, content: message.content.map((block) => block.text).join('') };
+    return {
+      role,
+      content: message.content.map((block) =>
+        block.type === 'text'
+          ? { type: 'input_text', text: block.text }
+          : { type: 'input_image', image_url: imageDataUrl(block) },
+      ),
+    };
+  });
+}
+
+/**
+ * @param payload - normalized chat envelope.
+ * @returns whether any message references a Files API image.
+ */
+function payloadHasFileImages(payload) {
+  return payload.messages.some(
+    (message) =>
+      Array.isArray(message.content) &&
+      message.content.some((block) => block.type === 'image' && block.source.type === 'file'),
+  );
 }
 
 /** @returns the Anthropic stop reason for one OpenAI finish reason. */
@@ -1835,11 +2116,20 @@ export const __test = {
   readJsonBody,
   isId,
   CHAT_ROUTE_PATH,
+  FILE_ROUTE_PATH,
   MODELS_ROUTE_PATH,
   KEY_ROUTE_PATH,
   MAX_CHAT_CHARS,
+  MAX_CHAT_BODY_BYTES,
+  MAX_UPLOAD_BYTES,
+  MAX_IMAGE_BASE64_CHARS,
+  MAX_CHAT_IMAGES,
   API_SYSTEM_PROMPT,
   handleChatRequest,
+  handleFileUploadRequest,
+  sniffImageMime,
+  uploadFileName,
+  normalizeImageBlock,
   handleModelsRequest,
   handleKeyRequest,
   normalizeChatPayload,
@@ -1872,4 +2162,7 @@ export const __test = {
   openAiToAnthropicStream,
   responsesToAnthropicStream,
   mapOpenAiStop,
+  toOpenAiMessages,
+  toResponsesInput,
+  payloadHasFileImages,
 };

@@ -1,6 +1,6 @@
 # API 聊天模式 · 需求对齐（以官方 chat-demo 为基准）
 
-> 第 15 版　·　2026-12-07　·　基线 V3.4.0　·　状态：P0 已交付（P1/P2 待排期）
+> 第 16 版　·　2026-12-08　·　基线 V3.4.0　·　状态：P0 已交付；A3 图片附件已交付（V3.12.0），P1/P2 其余项待排期
 > 参考实现：<https://github.com/deepseek-ai/chat-demo>（MIT，v0.1.4）
 > 在线 demo：<https://cdn.deepseek.com/chat-demo>
 > 关联：`待开发需求.md` §4「明确不做」第 85 / 88 条
@@ -96,6 +96,8 @@ accept: text/event-stream
 ### 2.4 附件
 
 `POST https://api.deepseek.com/anthropic/v1/files`（multipart，`x-api-key` + `anthropic-beta: files-api-2025-04-14`），消息里用 `{type:"image"|"document", source:{type:"file", file_id}}` 引用。`document` 在扩展模式不支持（返回 400）。文件数量/容量超限、解析失败按 400 文案识别。
+
+**已交付（V3.12.0）**：只做图片（JPEG / PNG / GIF / WebP，源文件 ≤ 20 MB，单条消息 ≤ 8 张）。官方端点由 Host 的 `POST /api/deepseek-web-chat.file` 转成 Files API 上传，消息用 `image` + `source.type:"file"`；自定义端点没有文件接口，改为内联 base64（Anthropic `image` / OpenAI `image_url` / Responses `input_image`），Host 按协议转换。官方文档称 Files API 与图片输入配合 `deepseek-flash` 使用，其他模型以服务端为准。文档（PDF/Word/PPT）仍未支持，留作 A3 的下一步。
 
 ### 2.5 本地数据与 API Key（demo 做法，插件不能照搬）
 
@@ -198,7 +200,7 @@ Key 来源：Host 每次请求前 `ctx.get('credentials')` → `resolve('DEEPSEE
 | --- | --- | --- |
 | P0 可聊 | 模式开关、API 会话界面、SSE 流式、停止/重试、thinking 开关、模型选择、服务端标题、错误映射、本地历史（localStorage 限量）、纯文本 + 代码块渲染 | 1.5–2 人日 |
 | P1 接回插件 | 接力/复核/增量改读结构化消息、Quick Ask 支持 API、Markdown 子集（标题/列表/表格/链接）、搜索开关与引用渲染、`read_url`、字符与 token 统计 | 1.5 人日 |
-| P2 对齐 demo | 附件上传（Files API）、`max_tokens` 续写、历史导出/导入、KaTeX/Mermaid（视构建能力）、费用预算与提示 | 1.5–2 人日 |
+| P2 对齐 demo | 图片附件上传（Files API + 自定义内联，V3.12.0 ✅）、文档解析、`max_tokens` 续写、历史导出/导入、KaTeX/Mermaid（视构建能力）、费用预算与提示 | 1.5–2 人日 |
 
 总计约 4.5–5.5 人日（不含 UI 打磨与上架）。
 
@@ -293,8 +295,8 @@ SSE 解析（多行 data、ping、error 帧、无 `[DONE]`）、事件合并（t
 ## 14. 决策记录
 
 - 结论：按方案 B 落地 P0；Host 直连官方 Messages 协议，Key 复用 `DEEPSEEK_API_KEY`，默认 `chatSource = web`，设置里手动切换。
-- 版本：V2.5.0 官方 API 聊天 → V2.6.0 插件自己的 Key → V2.7.0 自定义服务地址 → V2.8.0 OpenAI Responses 协议与自定义思考/搜索 → V2.9.0 自定义供应商注册表（多供应商、独立 Key、面板切换，旧配置自动迁移）。
-- 已交付：`/api/deepseek-web-chat.chat|models|key` 三条路由；API 会话界面、流式、停止/重试、DeepThink/搜索、模型选择、自动标题、错误映射、本地会话；纯文本 + 代码块渲染；官方/自定义端点与三种协议。
-- 待排期：A1 接力/复核接回、A2 搜索来源与引用、A3 附件、A4 续写/导出、A5 费用、A6 富文本（见 `待开发需求.md` §4.5）。
+- 版本：V2.5.0 官方 API 聊天 → V2.6.0 插件自己的 Key → V2.7.0 自定义服务地址 → V2.8.0 OpenAI Responses 协议与自定义思考/搜索 → V2.9.0 自定义供应商注册表（多供应商、独立 Key、面板切换，旧配置自动迁移）→ V3.12.0 图片附件（官方 Files API、自定义内联 base64、粘贴/拖拽、看大图）。
+- 已交付：`chat|file|models|key|providers|info|title` 七组路由；API 会话界面、流式、停止/重试、DeepThink/搜索、模型选择、自动标题、错误映射、本地会话；安全 Markdown 渲染；图片附件（V3.12.0，官方 Files API / 自定义内联）；官方/自定义端点与三种协议。
+- 待排期：A1 接力/复核接回、A2 搜索来源与引用、A3 的文档解析（图片已交付）、A4 续写/导出、A5 费用、A6 富文本（见 `待开发需求.md` §4.5）。
 - 反路标修订：第 88 条收窄为「不做通用多模型客户端或模型市场；允许用户填写自己的服务地址、Key 与模型，不预置第三方提供商目录、不做多账号与额度轮询」。
 - 备注：Host 半新增路由，升级后需重启 Harness 一次；客户端刷新页面即可。

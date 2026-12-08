@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.11.0';
+    const PLUGIN_VERSION = '3.12.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -93,6 +93,7 @@ window.__ModuleLoader__.load({
     // The API key never reaches this half: the Host resolves it per request.
     const API_STORE_KEY = 'dsh-deepseek-web-chat.api.v1';
     const API_CHAT_ROUTE = 'api/deepseek-web-chat.chat';
+    const API_FILE_ROUTE = 'api/deepseek-web-chat.file';
     const API_MODELS_ROUTE = 'api/deepseek-web-chat.models';
     const API_KEY_ROUTE = 'api/deepseek-web-chat.key';
     const API_PROVIDERS_ROUTE = 'api/deepseek-web-chat.providers';
@@ -116,6 +117,45 @@ window.__ModuleLoader__.load({
     const API_HISTORY_TURNS = 20;
     const API_HISTORY_MAX = 60;
     const API_RETRY_DELAY_MS = 900;
+    // Image attachments: the composer prepares three renditions of every picture
+    // (thumbnail for the transcript, inline copy for custom providers, view copy
+    // for the lightbox) and uploads the original-or-downscaled file to the
+    // official Files API.
+    const API_IMAGE_MEDIA = Object.freeze(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+    const API_IMAGE_MEDIA_SET = new Set(API_IMAGE_MEDIA);
+    const API_IMAGE_ACCEPT = API_IMAGE_MEDIA.join(',');
+    const API_IMAGE_MIME_BY_EXT = Object.freeze({
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+    });
+    /** Files per message; the API allows more, but a chat bubble should stay readable. */
+    const API_IMAGE_MAX_FILES = 8;
+    /** Local source bound before decoding, so one huge file cannot exhaust memory. */
+    const API_IMAGE_MAX_SOURCE_BYTES = 20 * 1024 * 1024;
+    /** Longest edge uploaded to the Files API (its own cap is 8192 px). */
+    const API_IMAGE_MAX_EDGE = 4096;
+    const API_IMAGE_VIEW_EDGE = 1600;
+    const API_IMAGE_DATA_EDGE = 1024;
+    const API_IMAGE_THUMB_EDGE = 320;
+    const API_IMAGE_UPLOAD_QUALITY = 0.92;
+    const API_IMAGE_VIEW_QUALITY = 0.88;
+    const API_IMAGE_DATA_QUALITY = 0.82;
+    const API_IMAGE_THUMB_QUALITY = 0.72;
+    /** Keep the original bytes for the upload when it is already small. */
+    const API_IMAGE_ORIGINAL_UPLOAD_BYTES = 8 * 1024 * 1024;
+    /** Per-attachment caps for persisted data URLs. */
+    const API_IMAGE_DATA_MAX_CHARS = 700000;
+    const API_IMAGE_THUMB_MAX_CHARS = 60000;
+    /** localStorage budgets: newest sessions keep their media, older ones are trimmed. */
+    const API_STORE_DATA_BUDGET = 1800000;
+    const API_STORE_THUMB_BUDGET = 900000;
+    /** Inline images re-sent with history: bounded by count and base64 characters. */
+    const API_REQUEST_IMAGE_BUDGET = 4000000;
+    const API_REQUEST_IMAGE_MAX = 16;
+    const API_IMAGE_UPLOAD_TIMEOUT_MS = 60000;
     const API_CUSTOM_MODEL_LIMIT = 20;
     const API_CUSTOM_MODEL_MAX = 80;
     const DEFAULT_SETTINGS = Object.freeze({
@@ -2458,6 +2498,21 @@ window.__ModuleLoader__.load({
       'api.retry': '重试',
       'api.thinking': '深度思考',
       'api.search': '智能搜索',
+      'api.attach': '添加图片',
+      'api.attachHint': '添加图片（也可以直接粘贴或拖进来）',
+      'api.attachDrop': '松手添加图片',
+      'api.attachFormat': '只支持 JPEG、PNG、GIF、WebP 图片。',
+      'api.attachSize': '单张图片不能超过 {size} MB。',
+      'api.attachCount': '一条消息最多 {count} 张图片。',
+      'api.attachPreparing': '正在处理图片…',
+      'api.attachUploading': '正在上传图片…',
+      'api.attachFailed': '图片上传失败，点击重试。',
+      'api.attachRetry': '重试上传',
+      'api.attachRemove': '移除图片',
+      'api.attachPendingHint': '图片处理完成后即可发送',
+      'api.attachDismiss': '知道了',
+      'api.imageView': '查看大图',
+      'api.imageMissing': '图片已不可用',
       'api.empty': '开始一段不消耗网页额度的对话。',
       'api.thinkingLabel': '已深度思考（{seconds} 秒）',
       'api.thinkingRunning': '正在思考…',
@@ -3115,6 +3170,21 @@ window.__ModuleLoader__.load({
       'api.retry': 'Retry',
       'api.thinking': 'DeepThink',
       'api.search': 'Search',
+      'api.attach': 'Add images',
+      'api.attachHint': 'Add images (you can also paste or drop them here)',
+      'api.attachDrop': 'Drop images to add them',
+      'api.attachFormat': 'Only JPEG, PNG, GIF and WebP images are supported.',
+      'api.attachSize': 'Each image must be smaller than {size} MB.',
+      'api.attachCount': 'At most {count} images per message.',
+      'api.attachPreparing': 'Preparing the image…',
+      'api.attachUploading': 'Uploading the image…',
+      'api.attachFailed': 'The image upload failed. Click to retry.',
+      'api.attachRetry': 'Retry upload',
+      'api.attachRemove': 'Remove image',
+      'api.attachPendingHint': 'Wait until the images are ready',
+      'api.attachDismiss': 'Dismiss',
+      'api.imageView': 'View full size',
+      'api.imageMissing': 'Image unavailable',
       'api.empty': 'Start a conversation that does not use the web quota.',
       'api.thinkingLabel': 'Thought for {seconds}s',
       'api.thinkingRunning': 'Thinking…',
@@ -5579,6 +5649,90 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   word-break: break-word;
   background: var(--dsw-specific-bubble);
 }
+.dsh-dsc-api-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.dsh-dsc-api-bubble.is-files-only .dsh-dsc-api-files {
+  margin-bottom: 0;
+}
+.dsh-dsc-api-file {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: none;
+  border-radius: 14px;
+  background: transparent;
+  cursor: zoom-in;
+}
+.dsh-dsc-api-file img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 260px;
+  max-height: 200px;
+  border-radius: 14px;
+  object-fit: contain;
+}
+.dsh-dsc-api-file.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 148px;
+  height: 72px;
+  padding: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  cursor: default;
+}
+.dsh-dsc-api-file-name {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 16px;
+  word-break: break-all;
+  white-space: normal;
+}
+.dsh-dsc-api-usertext {
+  white-space: pre-wrap;
+}
+.dsh-dsc-api-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+  background: rgba(0, 0, 0, 0.72);
+}
+.dsh-dsc-api-lightbox-img {
+  max-width: 90vw;
+  max-height: 88vh;
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  cursor: default;
+}
+.dsh-dsc-api-lightbox-close {
+  position: fixed;
+  top: 20px;
+  right: 24px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  font-size: 24px;
+  line-height: 40px;
+  cursor: pointer;
+}
+.dsh-dsc-api-lightbox-close:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
 .dsh-dsc-api-answer {
   min-width: 0;
   color: var(--dsw-alias-label-primary);
@@ -5902,6 +6056,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   );
 }
 .dsh-dsc-api-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -5916,6 +6071,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   font-size: 16px;
   line-height: 24px;
   cursor: text;
+}
+.dsh-dsc-api-card.is-drop {
+  border-color: var(--dsw-alias-brand-primary);
 }
 .dsh-dsc-api-welcome-card .dsh-dsc-api-card {
   box-shadow:
@@ -5950,6 +6108,154 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-textarea::placeholder {
   color: var(--dsw-alias-label-caption);
   user-select: none;
+}
+/* Draft attachments sit above the textarea, like the official composer. */
+.dsh-dsc-api-drafts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 16px 0;
+}
+.dsh-dsc-api-draft {
+  position: relative;
+  flex: none;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.dsh-dsc-api-draft.is-error {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+.dsh-dsc-api-draft-open {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+}
+.dsh-dsc-api-draft-open:disabled {
+  cursor: default;
+}
+.dsh-dsc-api-draft-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dsh-dsc-api-draft-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--dsw-alias-label-caption);
+}
+.dsh-dsc-api-draft-mask {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.38);
+}
+.dsh-dsc-api-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: dsh-dsc-api-spin 0.8s linear infinite;
+}
+@keyframes dsh-dsc-api-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.dsh-dsc-api-draft-del {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 14px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.dsh-dsc-api-draft-del:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+.dsh-dsc-api-draft-retry {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.58);
+  color: #fff;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+}
+.dsh-dsc-api-draft-retry:hover {
+  background: rgba(0, 0, 0, 0.78);
+}
+.dsh-dsc-api-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
+    color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+.dsh-dsc-api-attach:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-attach:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.dsh-dsc-api-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 84%, transparent);
+  color: var(--dsw-alias-brand-text);
+  font-size: 14px;
+  font-weight: 500;
+  pointer-events: none;
+}
+.dsh-dsc-api-drop-icon {
+  display: flex;
 }
 .dsh-dsc-api-tools {
   display: flex;
@@ -6814,6 +7120,126 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       }
     }
 
+    /**
+     * @param file - File-like object from the picker, clipboard or drop.
+     * @returns one of the accepted media types, or an empty string.
+     */
+    function apiImageMimeOf(file) {
+      const declared = file !== null && typeof file === 'object' && typeof file.type === 'string' ? file.type.toLowerCase() : '';
+      if (API_IMAGE_MEDIA_SET.has(declared)) return declared;
+      const name = file !== null && typeof file === 'object' && typeof file.name === 'string' ? file.name : '';
+      const dot = name.lastIndexOf('.');
+      if (dot <= 0) return '';
+      const mapped = API_IMAGE_MIME_BY_EXT[name.slice(dot + 1).toLowerCase()];
+      return typeof mapped === 'string' ? mapped : '';
+    }
+
+    /**
+     * @param value - candidate data URL.
+     * @param maxChars - length bound.
+     * @returns the data URL, or an empty string when malformed or too long.
+     */
+    function apiCleanDataUrl(value, maxChars) {
+      if (typeof value !== 'string' || value.length < 32 || value.length > maxChars) return '';
+      if (!/^data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+$/i.test(value)) return '';
+      return value;
+    }
+
+    /**
+     * Normalize one persisted image attachment. `thumb` is the transcript copy,
+     * `data` the inline copy used by custom providers, `fileId` the Files API id.
+     * @param raw - candidate attachment.
+     * @returns the normalized attachment, or null.
+     */
+    function normalizeApiAttachment(raw) {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      if (raw.kind !== undefined && raw.kind !== 'image') return null;
+      const mime = typeof raw.mime === 'string' && API_IMAGE_MEDIA_SET.has(raw.mime) ? raw.mime : '';
+      if (mime === '') return null;
+      const id = typeof raw.id === 'string' && /^[A-Za-z0-9-]{4,80}$/.test(raw.id) ? raw.id : newApiId('img');
+      const name = (typeof raw.name === 'string' ? raw.name : '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120);
+      const size = Number.isFinite(raw.size) ? Math.max(0, Math.round(raw.size)) : 0;
+      const thumb = apiCleanDataUrl(raw.thumb, API_IMAGE_THUMB_MAX_CHARS);
+      const data = apiCleanDataUrl(raw.data, API_IMAGE_DATA_MAX_CHARS);
+      const fileId =
+        typeof raw.fileId === 'string' && /^file-api-[A-Za-z0-9_-]{4,100}$/.test(raw.fileId) ? raw.fileId : '';
+      if (thumb === '' && data === '' && fileId === '') return null;
+      return {
+        id,
+        kind: 'image',
+        name: name === '' ? 'image' : name,
+        mime,
+        size,
+        ...(thumb !== '' ? { thumb } : {}),
+        ...(data !== '' ? { data } : {}),
+        ...(fileId !== '' ? { fileId } : {}),
+      };
+    }
+
+    /**
+     * @param file - draft or persisted attachment.
+     * @param options - `{ providerId }`.
+     * @returns Anthropic-shaped image blocks the Host converts per protocol.
+     */
+    function apiImageBlocks(file, options) {
+      if (file === null || typeof file !== 'object') return null;
+      const config = options !== null && typeof options === 'object' ? options : {};
+      const official = config.providerId === 'official';
+      if (official && typeof file.fileId === 'string' && file.fileId !== '') {
+        return { type: 'image', source: { type: 'file', file_id: file.fileId } };
+      }
+      if (typeof file.data !== 'string' || !file.data.startsWith('data:')) return null;
+      const comma = file.data.indexOf(',');
+      if (comma <= 5) return null;
+      const header = file.data.slice(5, comma);
+      if (!header.endsWith(';base64')) return null;
+      const media = header.slice(0, -7);
+      if (!API_IMAGE_MEDIA_SET.has(media)) return null;
+      const data = file.data.slice(comma + 1);
+      if (data === '') return null;
+      return { type: 'image', source: { type: 'base64', media_type: media, data } };
+    }
+
+    /**
+     * Build the wire content of one user turn: attachment blocks first, then text,
+     * matching the official demo. Text-only turns stay plain strings.
+     * @param message - `{ text, attachments }`.
+     * @param options - see `apiImageBlocks`.
+     * @returns a string or a content block array, or an empty string when empty.
+     */
+    function apiUserContent(message, options) {
+      const config = options !== null && typeof options === 'object' ? options : {};
+      const text = message !== null && typeof message === 'object' && typeof message.text === 'string' ? message.text : '';
+      const attachments =
+        message !== null && typeof message === 'object' && Array.isArray(message.attachments) ? message.attachments : [];
+      if (attachments.length === 0 || config.includeImages === false) return text;
+      const blocks = [];
+      for (const file of attachments) {
+        const block = apiImageBlocks(file, { providerId: config.providerId });
+        if (block !== null) blocks.push(block);
+      }
+      if (blocks.length === 0) return text;
+      if (text.trim() !== '') blocks.push({ type: 'text', text });
+      return blocks;
+    }
+
+    /**
+     * Convert one draft attachment into the stored shape. The transient `view`
+     * copy is kept in memory for the lightbox and dropped by normalization.
+     * @param file - draft attachment.
+     * @param options - `{ inline }`: persist base64 only when custom providers need it.
+     * @returns the stored attachment.
+     */
+    function apiDraftAttachment(file, options) {
+      const config = options !== null && typeof options === 'object' ? options : {};
+      const stored = { id: file.id, kind: 'image', name: file.name, mime: file.mime, size: file.size };
+      if (typeof file.thumb === 'string' && file.thumb !== '') stored.thumb = file.thumb;
+      if (config.inline !== false && typeof file.data === 'string' && file.data !== '') stored.data = file.data;
+      if (typeof file.fileId === 'string' && file.fileId !== '') stored.fileId = file.fileId;
+      if (typeof file.view === 'string' && file.view !== '') stored.view = file.view;
+      return stored;
+    }
+
     function normalizeApiBlock(block) {
       if (block === null || typeof block !== 'object') return null;
       if (block.type === 'text' && typeof block.text === 'string') {
@@ -6835,8 +7261,19 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const createdAt = Number.isFinite(message.createdAt) ? message.createdAt : apiNow();
       if (message.role === 'user') {
         const text = typeof message.text === 'string' ? message.text.slice(0, API_TEXT_LIMIT) : '';
-        if (text === '') return null;
-        return { id, role: 'user', text, createdAt };
+        const attachments = [];
+        for (const raw of Array.isArray(message.attachments) ? message.attachments.slice(0, API_IMAGE_MAX_FILES) : []) {
+          const attachment = normalizeApiAttachment(raw);
+          if (attachment !== null) attachments.push(attachment);
+        }
+        if (text.trim() === '' && attachments.length === 0) return null;
+        return {
+          id,
+          role: 'user',
+          text,
+          ...(attachments.length > 0 ? { attachments } : {}),
+          createdAt,
+        };
       }
       if (message.role !== 'assistant') return null;
       const blocks = [];
@@ -6897,6 +7334,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         if (sessions.length >= API_SESSION_LIMIT) break;
       }
       sessions.sort((left, right) => right.updatedAt - left.updatedAt);
+      trimApiStoreMedia(sessions);
       const activeId = sessions.some((session) => session.id === raw.activeId)
         ? raw.activeId
         : sessions.length > 0
@@ -6905,12 +7343,73 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return { version: 1, activeId, sessions };
     }
 
+    /**
+     * Keep localStorage bounded: newest conversations keep their thumbnails and
+     * inline image copies, older ones lose the bytes but keep name and metadata.
+     * Mutates the freshly normalized sessions, which are throwaway objects.
+     * @param sessions - sessions sorted by updatedAt descending.
+     */
+    function trimApiStoreMedia(sessions) {
+      let thumbBudget = API_STORE_THUMB_BUDGET;
+      let dataBudget = API_STORE_DATA_BUDGET;
+      for (const session of Array.isArray(sessions) ? sessions : []) {
+        const messages = Array.isArray(session.messages) ? session.messages : [];
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+          const message = messages[index];
+          if (!Array.isArray(message.attachments) || message.attachments.length === 0) continue;
+          message.attachments = message.attachments
+            .map((attachment) => {
+              const next = { ...attachment };
+              if (typeof next.thumb === 'string' && next.thumb !== '') {
+                if (thumbBudget >= next.thumb.length) thumbBudget -= next.thumb.length;
+                else delete next.thumb;
+              }
+              if (typeof next.data === 'string' && next.data !== '') {
+                if (dataBudget >= next.data.length) dataBudget -= next.data.length;
+                else delete next.data;
+              }
+              return next;
+            })
+            .filter(
+              (attachment) =>
+                typeof attachment.thumb === 'string' ||
+                typeof attachment.data === 'string' ||
+                typeof attachment.fileId === 'string',
+            );
+        }
+      }
+    }
+
     function loadApiStore() {
       return normalizeApiStore(readJson(API_STORE_KEY, null));
     }
 
+    /**
+     * Persist one store. If the quota rejects the first attempt, drop image
+     * copies and retry so text history is never lost to a picture.
+     * @param store - candidate store.
+     * @returns whether a write succeeded.
+     */
     function saveApiStore(store) {
-      return writeJson(API_STORE_KEY, normalizeApiStore(store));
+      const normalized = normalizeApiStore(store);
+      if (writeJson(API_STORE_KEY, normalized)) return true;
+      const compact = {
+        ...normalized,
+        sessions: normalized.sessions.map((session) => ({
+          ...session,
+          messages: session.messages.map((message) =>
+            Array.isArray(message.attachments)
+              ? {
+                  ...message,
+                  attachments: message.attachments
+                    .filter((attachment) => typeof attachment.fileId === 'string')
+                    .map((attachment) => ({ ...attachment, data: undefined, thumb: undefined })),
+                }
+              : message,
+          ),
+        })),
+      };
+      return writeJson(API_STORE_KEY, normalizeApiStore(compact));
     }
 
     function createApiSession(model) {
@@ -6992,7 +7491,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const texts = [];
       for (const message of Array.isArray(session && session.messages) ? session.messages : []) {
         if (message === null || typeof message !== 'object' || message.role !== 'user') continue;
-        const text = typeof message.text === 'string' ? message.text.trim() : '';
+        let text = typeof message.text === 'string' ? message.text.trim() : '';
+        // An image-only turn still deserves a name; its files are the only clue.
+        if (text === '' && Array.isArray(message.attachments) && message.attachments.length > 0) {
+          text = message.attachments
+            .map((file) => (file !== null && typeof file === 'object' && typeof file.name === 'string' ? file.name : ''))
+            .filter((name) => name !== '')
+            .join(' ');
+        }
         if (text === '') continue;
         texts.push(text.slice(0, API_TITLE_MESSAGE_CHARS));
       }
@@ -7099,7 +7605,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return next;
     }
 
-    /** Build the Messages array sent to the Host route. */
+    /**
+     * Build the Messages array sent to the Host route.
+     * @param session - `{ messages }` (history up to and including the question).
+     * @param question - question text, or the user message carrying its images.
+     * @param options - turns, locale, now, reminder, providerId and imageBudget.
+     * @returns the messages array; image-only turns whose bytes are gone are skipped.
+     */
     function buildApiMessages(session, question, options) {
       const config = options !== null && typeof options === 'object' ? options : {};
       const turns = Number.isFinite(config.turns) ? Math.max(1, Math.min(API_HISTORY_MAX, Math.round(config.turns))) : API_HISTORY_TURNS;
@@ -7119,14 +7631,47 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           pendingUser = null;
         }
       }
+      // File references cost almost nothing; inline copies are budgeted from the
+      // newest turn backwards so the current question always fits.
+      const inline = config.providerId !== 'official';
+      const imageBudget = Number.isFinite(config.imageBudget) ? config.imageBudget : API_REQUEST_IMAGE_BUDGET;
+      const keepImages = new Set();
+      let usedImages = 0;
+      let usedChars = 0;
+      for (let index = pairs.length - 1; index >= 0; index -= 1) {
+        const attachments = Array.isArray(pairs[index][0].attachments) ? pairs[index][0].attachments : [];
+        if (attachments.length === 0) continue;
+        const chars = inline
+          ? attachments.reduce((sum, file) => sum + (typeof file.data === 'string' ? file.data.length : 0), 0)
+          : 0;
+        if (chars === 0) {
+          keepImages.add(index);
+          continue;
+        }
+        if (usedImages + attachments.length > API_REQUEST_IMAGE_MAX) continue;
+        if (usedChars + chars > imageBudget) continue;
+        keepImages.add(index);
+        usedImages += attachments.length;
+        usedChars += chars;
+      }
       if (config.reminder !== false) {
         messages.push({ role: 'latest_reminder', content: apiReminder(config.locale, config.now) });
       }
-      for (const [user, reply] of pairs.slice(Math.max(0, pairs.length - turns))) {
-        messages.push({ role: 'user', content: user.text });
+      const recent = pairs.slice(Math.max(0, pairs.length - turns));
+      const offset = pairs.length - recent.length;
+      for (let index = 0; index < recent.length; index += 1) {
+        const [user, reply] = recent[index];
+        const content = apiUserContent(user, {
+          providerId: config.providerId,
+          includeImages: keepImages.has(offset + index),
+        });
+        if (content === '' || (Array.isArray(content) && content.length === 0)) continue;
+        messages.push({ role: 'user', content });
         messages.push({ role: 'assistant', content: [{ type: 'text', text: apiReplyText(reply) }] });
       }
-      messages.push({ role: 'user', content: question });
+      const questionMessage = typeof question === 'string' ? { text: question } : question;
+      const questionContent = apiUserContent(questionMessage, { providerId: config.providerId });
+      if (questionContent !== '') messages.push({ role: 'user', content: questionContent });
       return messages;
     }
 
@@ -7435,6 +7980,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           return t('api.error.serverBusy');
         case 'too-large':
           return t('api.error.tooLarge');
+        case 'unsupported-image':
+          return t('api.attachFormat');
         case 'network':
           return t('api.error.network');
         case 'interrupted':
@@ -7490,6 +8037,172 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return data !== null && typeof data === 'object' && data.ok === true && typeof data.title === 'string'
         ? data.title
         : null;
+    }
+
+    /**
+     * Decode a local image (honouring its EXIF orientation when possible).
+     * @param file - image File.
+     * @returns `{ source, width, height, release }`.
+     */
+    async function apiDecodeImage(file) {
+      if (typeof createImageBitmap === 'function') {
+        try {
+          const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          return {
+            source: bitmap,
+            width: bitmap.width,
+            height: bitmap.height,
+            release: () => {
+              try {
+                bitmap.close();
+              } catch (error) {
+                /* Already released. */
+              }
+            },
+          };
+        } catch (error) {
+          /* Fall through to the <img> path. */
+        }
+      }
+      const url = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        image.src = url;
+        if (typeof image.decode === 'function') {
+          await image.decode();
+        } else {
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = reject;
+          });
+        }
+        return {
+          source: image,
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+          release: () => URL.revokeObjectURL(url),
+        };
+      } catch (error) {
+        URL.revokeObjectURL(url);
+        throw error;
+      }
+    }
+
+    /**
+     * Draw one decoded image onto a white-backed canvas at a bounded edge.
+     * @returns the canvas.
+     */
+    function apiImageCanvas(source, width, height, edge) {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') throw new Error('no-document');
+      const longest = Math.max(1, Math.max(width, height));
+      const scale = Math.min(1, edge / longest);
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      const context = canvas.getContext('2d');
+      if (context === null || context === undefined) throw new Error('no-canvas');
+      // A white backing keeps transparent PNGs readable once encoded as JPEG.
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
+      return canvas;
+    }
+
+    /** @returns a bounded JPEG data URL. */
+    function apiCanvasDataUrl(source, width, height, edge, quality) {
+      const canvas = apiImageCanvas(source, width, height, edge);
+      let url = '';
+      try {
+        url = canvas.toDataURL('image/jpeg', quality);
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+      if (typeof url !== 'string' || !url.startsWith('data:image/jpeg;base64,') || url.length < 128) {
+        throw new Error('encode');
+      }
+      return url;
+    }
+
+    /** @returns a bounded JPEG blob for the Files API upload. */
+    function apiCanvasBlob(source, width, height, edge, quality) {
+      const canvas = apiImageCanvas(source, width, height, edge);
+      return new Promise((resolve, reject) => {
+        const done = (blob) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          if (blob === null) reject(new Error('encode'));
+          else resolve(blob);
+        };
+        try {
+          canvas.toBlob(done, 'image/jpeg', quality);
+        } catch (error) {
+          canvas.width = 0;
+          canvas.height = 0;
+          reject(error);
+        }
+      });
+    }
+
+    /**
+     * Prepare every rendition a draft attachment needs.
+     * @param file - image File.
+     * @returns `{ thumb, data, view, uploadBlob, mime }`.
+     */
+    async function apiPrepareImage(file) {
+      const decoded = await apiDecodeImage(file);
+      try {
+        const thumb = apiCanvasDataUrl(decoded.source, decoded.width, decoded.height, API_IMAGE_THUMB_EDGE, API_IMAGE_THUMB_QUALITY);
+        const data = apiCanvasDataUrl(decoded.source, decoded.width, decoded.height, API_IMAGE_DATA_EDGE, API_IMAGE_DATA_QUALITY);
+        const view = apiCanvasDataUrl(decoded.source, decoded.width, decoded.height, API_IMAGE_VIEW_EDGE, API_IMAGE_VIEW_QUALITY);
+        const longest = Math.max(decoded.width, decoded.height);
+        const keepOriginal = longest <= API_IMAGE_MAX_EDGE && file.size <= API_IMAGE_ORIGINAL_UPLOAD_BYTES;
+        const uploadBlob = keepOriginal
+          ? file
+          : await apiCanvasBlob(decoded.source, decoded.width, decoded.height, API_IMAGE_MAX_EDGE, API_IMAGE_UPLOAD_QUALITY);
+        const mime = apiImageMimeOf(file) || 'image/jpeg';
+        return { thumb, data, view, uploadBlob, mime };
+      } finally {
+        decoded.release();
+      }
+    }
+
+    /**
+     * Upload one image through the Host's Files API route.
+     * @returns `{ id }` on success, or `{ error, message }`.
+     */
+    async function uploadApiImage(blob, name, mime) {
+      if (typeof fetch !== 'function') return { error: 'host', message: '' };
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer =
+        controller !== null && typeof setTimeout === 'function'
+          ? setTimeout(() => controller.abort(), API_IMAGE_UPLOAD_TIMEOUT_MS)
+          : 0;
+      try {
+        const response = await fetch(apiRouteUrl(API_FILE_ROUTE), {
+          method: 'POST',
+          headers: { 'content-type': mime, 'x-file-name': encodeURIComponent(name) },
+          body: blob,
+          credentials: 'same-origin',
+          ...(controller !== null ? { signal: controller.signal } : {}),
+        });
+        const body = await response.json().catch(() => null);
+        if (
+          response.ok &&
+          body !== null &&
+          typeof body === 'object' &&
+          body.ok === true &&
+          typeof body.id === 'string'
+        ) {
+          return { id: body.id };
+        }
+        const mapped = apiErrorFromResponse(response.status, body);
+        return { error: mapped.code, message: mapped.message };
+      } catch (error) {
+        return { error: 'network', message: '' };
+      } finally {
+        if (timer !== 0) clearTimeout(timer);
+      }
     }
 
     async function fetchApiKeyState() {
@@ -7867,6 +8580,28 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const shellRef = React.useRef(null);
       const pickerRef = React.useRef(null);
       const pickerInputRef = React.useRef(null);
+      const [draftFiles, setDraftFiles] = React.useState([]);
+      const draftFilesRef = React.useRef(draftFiles);
+      const imageInputRef = React.useRef(null);
+      const [dragActive, setDragActive] = React.useState(false);
+      const dragDepthRef = React.useRef(0);
+      const [attachNotice, setAttachNotice] = React.useState('');
+      const [viewer, setViewer] = React.useState(null);
+
+      const updateDraftFiles = React.useCallback((updater) => {
+        setDraftFiles((previous) => {
+          const next = typeof updater === 'function' ? updater(previous) : updater;
+          draftFilesRef.current = next;
+          return next;
+        });
+      }, []);
+
+      const patchDraftFile = React.useCallback(
+        (id, patch) => {
+          updateDraftFiles((files) => files.map((file) => (file.id === id ? { ...file, ...patch } : file)));
+        },
+        [updateDraftFiles],
+      );
 
       const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
       const currentProvider = apiProviderById(providers, settings.apiProviderId);
@@ -7984,6 +8719,25 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         if (list !== null) list.scrollTop = list.scrollHeight;
       }, [store, busy]);
 
+      // Draft thumbnails make the composer taller; keep the newest turn visible
+      // when the reader is already following the bottom of the transcript.
+      React.useEffect(() => {
+        const list = listRef.current;
+        if (list === null) return;
+        const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+        if (distance < 180) list.scrollTop = list.scrollHeight;
+      }, [draftFiles.length]);
+
+      // Escape closes the image lightbox, like the official chat does.
+      React.useEffect(() => {
+        if (viewer === null) return undefined;
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape') setViewer(null);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+      }, [viewer]);
+
       // Streaming and the growing composer both change the content height; keep
       // following the reply the way the official transcript does.
       React.useEffect(() => {
@@ -8089,10 +8843,218 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         }
       }, []);
 
-      const send = async (text, retry) => {
+      /** @returns the user-facing label for one failed draft image. */
+      const draftFileErrorLabel = React.useCallback(
+        (file) => {
+          if (file === null || typeof file !== 'object') return t('api.attachFailed');
+          const code = typeof file.error === 'string' ? file.error : '';
+          if (code === '' || code === 'attach-failed') return t('api.attachFailed');
+          return apiErrorLabel(t, code, typeof file.errorMessage === 'string' ? file.errorMessage : '');
+        },
+        [t],
+      );
+
+      /**
+       * Prepare one draft image (thumbnail, inline copy, view copy) and, when the
+       * official endpoint is active, upload it to the Files API.
+       * @param item - draft attachment from the composer.
+       */
+      const prepareDraftImage = async (item) => {
+        if (item === null || typeof item !== 'object') return;
+        patchDraftFile(item.id, { status: 'preparing', error: '', errorMessage: '' });
+        let prepared = item.prepared;
+        if (prepared === undefined) {
+          try {
+            prepared = await apiPrepareImage(item.file);
+          } catch (cause) {
+            patchDraftFile(item.id, { status: 'error', error: 'attach-failed', errorMessage: '' });
+            return;
+          }
+          patchDraftFile(item.id, {
+            prepared,
+            thumb: prepared.thumb,
+            data: prepared.data,
+            view: prepared.view,
+            mime: prepared.mime,
+          });
+        }
+        if (effectiveProviderId !== 'official' || providerPending === true) {
+          patchDraftFile(item.id, { status: 'ready', error: '', errorMessage: '' });
+          return;
+        }
+        patchDraftFile(item.id, { status: 'uploading' });
+        const uploaded = await uploadApiImage(prepared.uploadBlob, item.name, prepared.mime);
+        if (typeof uploaded.id === 'string' && uploaded.id !== '') {
+          patchDraftFile(item.id, { status: 'ready', error: '', errorMessage: '', fileId: uploaded.id });
+        } else {
+          patchDraftFile(item.id, {
+            status: 'error',
+            error: uploaded.error || 'attach-failed',
+            errorMessage: uploaded.message || '',
+          });
+        }
+      };
+
+      /**
+       * Validate and enqueue images from the picker, clipboard or a drop.
+       * @param incoming - FileList or File array.
+       */
+      const addDraftImages = (incoming) => {
+        if (busyRef.current) return;
+        let list = [];
+        try {
+          list = Array.from(incoming || []).filter(
+            (file) => file !== null && typeof file === 'object' && typeof file.size === 'number',
+          );
+        } catch (cause) {
+          return;
+        }
+        if (list.length === 0) return;
+        const current = draftFilesRef.current;
+        const accepted = [];
+        for (const file of list) {
+          if (current.length + accepted.length >= API_IMAGE_MAX_FILES) {
+            setAttachNotice(t('api.attachCount', { count: API_IMAGE_MAX_FILES }));
+            break;
+          }
+          const mime = apiImageMimeOf(file);
+          if (mime === '') {
+            setAttachNotice(t('api.attachFormat'));
+            continue;
+          }
+          if (file.size > API_IMAGE_MAX_SOURCE_BYTES) {
+            setAttachNotice(t('api.attachSize', { size: Math.round(API_IMAGE_MAX_SOURCE_BYTES / (1024 * 1024)) }));
+            continue;
+          }
+          const fallbackName =
+            'image-' + (Date.now() + accepted.length) + '.' + (mime === 'image/jpeg' ? 'jpg' : mime.slice('image/'.length));
+          const name =
+            typeof file.name === 'string' && file.name.trim() !== ''
+              ? file.name.trim().slice(0, 120)
+              : fallbackName;
+          accepted.push({
+            id: newApiId('img'),
+            kind: 'image',
+            name,
+            mime,
+            size: file.size,
+            status: 'preparing',
+            file,
+          });
+        }
+        if (accepted.length === 0) return;
+        setAttachNotice('');
+        updateDraftFiles((files) => files.concat(accepted));
+        void (async () => {
+          for (const item of accepted) await prepareDraftImage(item);
+        })();
+      };
+
+      const retryDraftImage = (file) => {
+        if (busyRef.current || file === null || typeof file !== 'object') return;
+        setAttachNotice('');
+        void prepareDraftImage(file);
+      };
+
+      const removeDraftImage = (id) => {
+        updateDraftFiles((files) => files.filter((file) => file.id !== id));
+      };
+
+      const onPickImages = (event) => {
+        const input = event !== null && event.target !== null && event.target !== undefined ? event.target : null;
+        addDraftImages(input !== null ? input.files : null);
+        if (input !== null) {
+          try {
+            input.value = '';
+          } catch (cause) {
+            /* A file input value is best-effort. */
+          }
+        }
+      };
+
+      const onComposerPaste = (event) => {
+        const clipboard = event !== null && event.clipboardData !== null && event.clipboardData !== undefined ? event.clipboardData : null;
+        const files = clipboard !== null && clipboard.files !== null && clipboard.files !== undefined ? Array.from(clipboard.files) : [];
+        if (files.length === 0) return;
+        event.preventDefault();
+        addDraftImages(files);
+      };
+
+      const hasDraggedFiles = (event) => {
+        const types = event !== null && event.dataTransfer !== null && event.dataTransfer !== undefined ? event.dataTransfer.types : null;
+        if (types === null || types === undefined) return false;
+        try {
+          return Array.from(types).includes('Files');
+        } catch (cause) {
+          return false;
+        }
+      };
+
+      const onComposerDragEnter = (event) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        dragDepthRef.current += 1;
+        setDragActive(true);
+      };
+
+      const onComposerDragOver = (event) => {
+        if (!hasDraggedFiles(event)) return;
+        event.preventDefault();
+        if (event.dataTransfer !== null && event.dataTransfer !== undefined) event.dataTransfer.dropEffect = 'copy';
+      };
+
+      const onComposerDragLeave = () => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragActive(false);
+      };
+
+      const onComposerDrop = (event) => {
+        const transfer = event.dataTransfer;
+        if (transfer === null || transfer === undefined) return;
+        const files = transfer.files;
+        if (files === null || files === undefined || files.length === 0) return;
+        event.preventDefault();
+        dragDepthRef.current = 0;
+        setDragActive(false);
+        addDraftImages(files);
+      };
+
+      const send = async (text, retry, extraFiles) => {
         const content = typeof text === 'string' ? text.trim() : '';
         if (busyRef.current) return;
-        if (content === '' && retry !== true) return;
+        let outgoing = [];
+        if (retry !== true) {
+          const source = Array.isArray(extraFiles) ? extraFiles : draftFilesRef.current;
+          outgoing = source.filter(
+            (file) => file !== null && typeof file === 'object' && file.status === 'ready',
+          );
+        }
+        if (content === '' && outgoing.length === 0 && retry !== true) return;
+        // The official request references uploaded images by id; a provider switch
+        // while the draft was open can leave a ready image without one.
+        if (retry !== true && effectiveProviderId === 'official') {
+          for (const file of outgoing.slice()) {
+            if (typeof file.fileId === 'string' && file.fileId !== '') continue;
+            const prepared = file.prepared;
+            if (prepared === undefined) {
+              setAttachNotice(t('api.attachFailed'));
+              return;
+            }
+            patchDraftFile(file.id, { status: 'uploading' });
+            const uploaded = await uploadApiImage(prepared.uploadBlob, file.name, prepared.mime);
+            if (typeof uploaded.id !== 'string' || uploaded.id === '') {
+              patchDraftFile(file.id, {
+                status: 'error',
+                error: uploaded.error || 'attach-failed',
+                errorMessage: uploaded.message || '',
+              });
+              setAttachNotice(draftFileErrorLabel({ error: uploaded.error, errorMessage: uploaded.message }));
+              return;
+            }
+            patchDraftFile(file.id, { status: 'ready', error: '', errorMessage: '', fileId: uploaded.id });
+            outgoing = outgoing.map((item) => (item.id === file.id ? { ...item, fileId: uploaded.id } : item));
+          }
+        }
         const now = apiNow();
         let session = activeSession;
         let next = storeRef.current;
@@ -8108,9 +9070,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           if (index < 0 || history[index].role !== 'user') return;
           history = history.slice(0, index + 1);
         } else {
-          history = [...history, { id: newApiId('u'), role: 'user', text: content, createdAt: now }];
+          const attachments = outgoing.map((file) =>
+            apiDraftAttachment(file, { inline: effectiveProviderId !== 'official' }),
+          );
+          history = [
+            ...history,
+            {
+              id: newApiId('u'),
+              role: 'user',
+              text: content,
+              ...(attachments.length > 0 ? { attachments } : {}),
+              createdAt: now,
+            },
+          ];
         }
-        const question = history[history.length - 1].text;
+        const question = history[history.length - 1];
         const reply = { id: newApiId('a'), role: 'assistant', blocks: [], status: 'streaming', createdAt: now };
         const sessionId = session.id;
         const replyId = reply.id;
@@ -8126,6 +9100,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         setBusy(true);
         setError(null);
         setDraft('');
+        if (retry !== true) updateDraftFiles([]);
         const controller = new AbortController();
         abortRef.current = controller;
         let pendingTitle = '';
@@ -8204,6 +9179,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             turns: settings.apiHistoryTurns,
             locale,
             reminder: !customEndpoint,
+            providerId: effectiveProviderId,
           }),
           ...(customEndpoint ? { system: apiSystemPrompt(locale, new Date()) } : {}),
         };
@@ -8322,6 +9298,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         };
         persist(next);
         setError(null);
+        setAttachNotice('');
+        updateDraftFiles([]);
       };
 
       const removeActive = () => {
@@ -8370,7 +9348,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         if (event.key !== 'Enter' || event.shiftKey || composing) return;
         event.preventDefault();
         event.stopPropagation();
-        if (draft.trim() !== '' && !busyRef.current) void send(draft, false);
+        const files = draftFilesRef.current;
+        const ready = files.some((file) => file.status === 'ready');
+        const pending = files.some((file) => file.status !== 'ready');
+        if ((draft.trim() !== '' || ready) && !pending && !busyRef.current) void send(draft, false);
       };
 
       React.useEffect(() => {
@@ -8741,7 +9722,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           ? t('api.error.unknownProvider')
           : null;
       const errorBanner = error !== null ? apiErrorLabel(t, error.code, error.message) : null;
-      const canSend = draft.trim() !== '' && selectedModel !== '' && !providerPending && !providerUnknown;
+      const canSend =
+        (draft.trim() !== '' || draftFiles.some((file) => file.status === 'ready')) &&
+        !draftFiles.some((file) => file.status !== 'ready') &&
+        selectedModel !== '' &&
+        !providerPending &&
+        !providerUnknown;
 
       const modelMenu =
         pickerOpen === true
@@ -8839,9 +9825,100 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         node.style.setProperty('--dsh-dsc-my', ((event.clientY - rect.top) / rect.height) * 100 + '%');
       };
 
+      const draftStrip =
+        draftFiles.length > 0
+          ? h(
+              'div',
+              { className: 'dsh-dsc-api-drafts', role: 'group', 'aria-label': t('api.attach') },
+              draftFiles.map((file) => {
+                const failed = file.status === 'error';
+                const pending = file.status === 'preparing' || file.status === 'uploading';
+                const label = failed
+                  ? draftFileErrorLabel(file)
+                  : pending
+                    ? t(file.status === 'uploading' ? 'api.attachUploading' : 'api.attachPreparing')
+                    : file.name;
+                return h(
+                  'div',
+                  {
+                    key: file.id,
+                    className: 'dsh-dsc-api-draft' + (failed ? ' is-error' : ''),
+                    title: label,
+                  },
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-dsc-api-draft-open',
+                      title: failed ? label : t('api.imageView'),
+                      'aria-label': file.name,
+                      disabled: failed || pending,
+                      onClick: () => {
+                        const src = typeof file.view === 'string' && file.view !== '' ? file.view : file.data;
+                        if (typeof src === 'string' && src !== '') setViewer({ src, alt: file.name });
+                      },
+                    },
+                    typeof file.thumb === 'string' && file.thumb !== ''
+                      ? h('img', {
+                          className: 'dsh-dsc-api-draft-img',
+                          src: file.thumb,
+                          alt: file.name,
+                          draggable: false,
+                        })
+                      : h('span', { className: 'dsh-dsc-api-draft-fallback' }, h(ImageGlyph, { size: 18 })),
+                  ),
+                  pending
+                    ? h('div', { className: 'dsh-dsc-api-draft-mask' }, h('span', { className: 'dsh-dsc-api-spinner' }))
+                    : null,
+                  failed
+                    ? h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-dsc-api-draft-retry',
+                          title: t('api.attachRetry'),
+                          'aria-label': t('api.attachRetry'),
+                          onClick: (event) => {
+                            event.stopPropagation();
+                            retryDraftImage(file);
+                          },
+                        },
+                        h(RefreshGlyph, { size: 16 }),
+                      )
+                    : null,
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-dsc-api-draft-del',
+                      title: t('api.attachRemove'),
+                      'aria-label': t('api.attachRemove'),
+                      onClick: (event) => {
+                        event.stopPropagation();
+                        removeDraftImage(file.id);
+                      },
+                    },
+                    '\u00d7',
+                  ),
+                );
+              }),
+            )
+          : null;
+
       const composer = h(
         'div',
-        { className: 'dsh-dsc-api-card', onPointerMove: trackSheen },
+        {
+          className:
+            'dsh-dsc-api-card' +
+            (dragActive === true ? ' is-drop' : '') +
+            (draftFiles.length > 0 ? ' has-drafts' : ''),
+          onPointerMove: trackSheen,
+          onDragEnter: onComposerDragEnter,
+          onDragOver: onComposerDragOver,
+          onDragLeave: onComposerDragLeave,
+          onDrop: onComposerDrop,
+        },
+        draftStrip,
         h('textarea', {
           ref: inputRef,
           className: 'dsh-dsc-api-textarea',
@@ -8852,10 +9929,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           'aria-label': t('api.placeholder'),
           onChange: (event) => setDraft(event.target.value),
           onKeyDown: onComposerKeyDown,
+          onPaste: onComposerPaste,
+        }),
+        h('input', {
+          ref: imageInputRef,
+          type: 'file',
+          accept: API_IMAGE_ACCEPT,
+          multiple: true,
+          tabIndex: -1,
+          'aria-hidden': true,
+          style: { display: 'none' },
+          onChange: onPickImages,
         }),
         h(
           'div',
           { className: 'dsh-dsc-api-tools' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'dsh-dsc-api-attach',
+              title: t('api.attachHint'),
+              'aria-label': t('api.attach'),
+              disabled: busy === true,
+              onClick: () => {
+                const input = imageInputRef.current;
+                if (input !== null && input !== undefined && typeof input.click === 'function') input.click();
+              },
+            },
+            h(PaperclipGlyph, { size: 18 }),
+          ),
           h(
             'button',
             {
@@ -8925,16 +10028,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                   type: 'button',
                   className: 'dsh-dsc-api-send',
                   disabled: !canSend,
-                  title: t('api.send'),
+                  title: draftFiles.some((file) => file.status !== 'ready')
+                    ? t('api.attachPendingHint')
+                    : t('api.send'),
                   'aria-label': t('api.send'),
                   onClick: () => void send(draft, false),
                 },
                 h(SendArrowGlyph, { size: 16 }),
               ),
         ),
+        dragActive === true
+          ? h(
+              'div',
+              { className: 'dsh-dsc-api-drop' },
+              h('span', { className: 'dsh-dsc-api-drop-icon' }, h(ImageGlyph, { size: 22 })),
+              h('span', null, t('api.attachDrop')),
+            )
+          : null,
       );
 
       const notes = [];
+      if (attachNotice !== '') {
+        notes.push(
+          h(
+            'div',
+            { key: 'attach', className: 'dsh-dsc-api-note is-error', role: 'alert' },
+            h('span', null, attachNotice),
+            h('button', { type: 'button', onClick: () => setAttachNotice('') }, t('api.attachDismiss')),
+          ),
+        );
+      }
       if (hostNotice !== null) {
         notes.push(
           h('div', { key: 'host', className: 'dsh-dsc-api-note' }, t(hostNotice.key, hostNotice.params || {})),
@@ -8974,13 +10097,56 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 
       const renderMessage = (message, index) => {
         if (message.role === 'user') {
+          const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+          const hasText = typeof message.text === 'string' && message.text !== '';
           return h(
             'div',
             {
               key: message.id,
               className: 'dsh-dsc-api-turn is-user' + (index === 0 ? ' is-first' : ''),
             },
-            h('div', { className: 'dsh-dsc-api-bubble' }, message.text),
+            h(
+              'div',
+              { className: 'dsh-dsc-api-bubble' + (hasText ? '' : ' is-files-only') },
+              attachments.length > 0
+                ? h(
+                    'div',
+                    { className: 'dsh-dsc-api-files' },
+                    attachments.map((file) => {
+                      const source =
+                        typeof file.thumb === 'string' && file.thumb !== ''
+                          ? file.thumb
+                          : typeof file.data === 'string'
+                            ? file.data
+                            : '';
+                      return h(
+                        'button',
+                        {
+                          key: file.id,
+                          type: 'button',
+                          className: 'dsh-dsc-api-file' + (source === '' ? ' is-empty' : ''),
+                          title: source === '' ? t('api.imageMissing') : t('api.imageView'),
+                          'aria-label': file.name,
+                          onClick: () => {
+                            if (source === '') return;
+                            const full =
+                              typeof file.view === 'string' && file.view !== ''
+                                ? file.view
+                                : typeof file.data === 'string' && file.data !== ''
+                                  ? file.data
+                                  : source;
+                            setViewer({ src: full, alt: file.name });
+                          },
+                        },
+                        source === ''
+                          ? h('span', { className: 'dsh-dsc-api-file-name' }, file.name)
+                          : h('img', { src: source, alt: file.name, loading: 'lazy', draggable: false }),
+                      );
+                    }),
+                  )
+                : null,
+              hasText ? h('div', { className: 'dsh-dsc-api-usertext' }, message.text) : null,
+            ),
           );
         }
         const thinking = message.blocks.filter((block) => block.type === 'thinking');
@@ -9363,6 +10529,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             messages.length === 0 ? welcome : conversation,
           ),
         ),
+        viewer !== null
+          ? h(
+              'div',
+              {
+                className: 'dsh-dsc-api-lightbox',
+                role: 'dialog',
+                'aria-modal': 'true',
+                'aria-label': viewer.alt,
+                onClick: () => setViewer(null),
+              },
+              h('img', {
+                className: 'dsh-dsc-api-lightbox-img',
+                src: viewer.src,
+                alt: viewer.alt,
+                draggable: false,
+                onClick: (event) => event.stopPropagation(),
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'dsh-dsc-api-lightbox-close',
+                  title: t('api.attachDismiss'),
+                  'aria-label': t('api.attachDismiss'),
+                  onClick: () => setViewer(null),
+                },
+                '\u00d7',
+              ),
+            )
+          : null,
       );
     }
 
@@ -9389,6 +10585,48 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           d: 'M7 0.150391C10.7832 0.150391 13.8496 3.21685 13.8496 7C13.8496 10.7832 10.7832 13.8496 7 13.8496C3.21685 13.8496 0.150391 10.7832 0.150391 7C0.150391 3.21685 3.21685 0.150391 7 0.150391ZM5.37793 7.59961C5.42667 9.03204 5.64751 10.2965 5.97363 11.2197C6.15993 11.7471 6.36943 12.1301 6.57324 12.3701C6.77748 12.6105 6.9234 12.6504 7 12.6504C7.0766 12.6504 7.22252 12.6105 7.42676 12.3701C7.63057 12.1301 7.84007 11.7471 8.02637 11.2197C8.35249 10.2965 8.57333 9.03204 8.62207 7.59961H5.37793ZM1.38184 7.59961C1.61453 9.80492 3.1159 11.6304 5.14258 12.3359C5.03265 12.1128 4.93224 11.8724 4.84277 11.6191C4.46339 10.5451 4.22772 9.13988 4.17871 7.59961H1.38184ZM9.82129 7.59961C9.77228 9.13988 9.53661 10.5451 9.15723 11.6191C9.06771 11.8726 8.96645 12.1127 8.85645 12.3359C10.8836 11.6307 12.3854 9.80524 12.6182 7.59961H9.82129ZM7 1.34961C6.9234 1.34961 6.77748 1.38949 6.57324 1.62988C6.36943 1.86988 6.15993 2.25291 5.97363 2.78027C5.64751 3.70351 5.42667 4.96796 5.37793 6.40039H8.62207C8.57333 4.96796 8.35249 3.70351 8.02637 2.78027C7.84007 2.25291 7.63057 1.86988 7.42676 1.62988C7.22252 1.38949 7.0766 1.34961 7 1.34961ZM8.85645 1.66309C8.9666 1.88656 9.0676 2.12715 9.15723 2.38086C9.53661 3.45487 9.77228 4.86012 9.82129 6.40039H12.6182C12.3854 4.19465 10.8837 2.36828 8.85645 1.66309ZM5.14258 1.66309C3.11575 2.3685 1.61454 4.19497 1.38184 6.40039H4.17871C4.22772 4.86012 4.46339 3.45487 4.84277 2.38086C4.93234 2.1273 5.03249 1.88645 5.14258 1.66309Z',
           fill: 'currentColor',
         }),
+      );
+    }
+
+    function PaperclipGlyph({ size = 18 }) {
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+          focusable: false,
+        },
+        h('path', {
+          d: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48',
+        }),
+      );
+    }
+
+    function ImageGlyph({ size = 18 }) {
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+          focusable: false,
+        },
+        h('rect', { x: 3, y: 3, width: 18, height: 18, rx: 4 }),
+        h('circle', { cx: 8.5, cy: 8.5, r: 1.5 }),
+        h('path', { d: 'M21 15l-5-5L5 21' }),
       );
     }
 
@@ -18393,6 +19631,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         buildApiMessages,
         normalizeApiStore,
         normalizeApiSession,
+        normalizeApiMessage,
+        normalizeApiAttachment,
+        apiImageMimeOf,
+        apiImageBlocks,
+        apiUserContent,
+        apiDraftAttachment,
+        trimApiStoreMedia,
         loadApiStore,
         saveApiStore,
         createApiSession,

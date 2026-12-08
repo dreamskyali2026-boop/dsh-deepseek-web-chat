@@ -9,6 +9,7 @@ const {
   MAX_TEXT_CHARS,
   handleMessageRequest,
   CHAT_ROUTE_PATH,
+  FILE_ROUTE_PATH,
   MODELS_ROUTE_PATH,
   KEY_ROUTE_PATH,
   API_SYSTEM_PROMPT,
@@ -18,6 +19,15 @@ const {
   normalizeCustomBaseUrl,
   customMessagesUrl,
   buildUpstreamRequest,
+  toOpenAiMessages,
+  toResponsesInput,
+  payloadHasFileImages,
+  normalizeImageBlock,
+  handleFileUploadRequest,
+  sniffImageMime,
+  uploadFileName,
+  MAX_UPLOAD_BYTES,
+  MAX_IMAGE_BASE64_CHARS,
   MAX_SYSTEM_CHARS,
   openAiToAnthropicStream,
   responsesToAnthropicStream,
@@ -93,12 +103,13 @@ function queryFor(events, extras = {}) {
 
 test('host apply registers the authenticated routes once', () => {
   const { routes, effects } = createHost(undefined);
-  assert.equal(routes.length, 7);
+  assert.equal(routes.length, 8);
   assert.deepEqual(
     routes.map((route) => route.path),
     [
       '/api/deepseek-web-chat.message',
       CHAT_ROUTE_PATH,
+      FILE_ROUTE_PATH,
       MODELS_ROUTE_PATH,
       KEY_ROUTE_PATH,
       __test.PROVIDERS_ROUTE_PATH,
@@ -109,14 +120,17 @@ test('host apply registers the authenticated routes once', () => {
   assert.deepEqual(routes[0].methods, ['POST']);
   assert.equal(routes[0].requestBody, 'buffered');
   assert.equal(routes[1].requestBody, 'streaming');
-  assert.deepEqual(routes[2].methods, ['GET']);
-  assert.deepEqual(routes[3].methods, ['GET', 'POST']);
-  assert.deepEqual(routes[6].methods, ['POST']);
-  assert.equal(routes[6].requestBody, 'buffered');
+  assert.deepEqual(routes[2].methods, ['POST']);
+  assert.equal(routes[2].requestBody, 'buffered');
+  assert.deepEqual(routes[3].methods, ['GET']);
+  assert.deepEqual(routes[4].methods, ['GET', 'POST']);
+  assert.deepEqual(routes[7].methods, ['POST']);
+  assert.equal(routes[7].requestBody, 'buffered');
   for (const route of routes) assert.equal(typeof route.fetch, 'function');
   assert.deepEqual(effects, [
     'deepseek-web-chat: assistant message route',
     'deepseek-web-chat: api chat route',
+    'deepseek-web-chat: api file upload route',
     'deepseek-web-chat: api models route',
     'deepseek-web-chat: api key route',
     'deepseek-web-chat: api providers route',
@@ -417,6 +431,343 @@ test('chat route maps an upstream rejection onto a stable code', async () => {
     globalThis.fetch = original;
   }
 });
+
+/* --------------------------- image attachments --------------------------- */
+
+/** A valid 1x1 PNG, the smallest accepted inline image. */
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const PNG_BYTES = Buffer.from(PNG_BASE64, 'base64');
+
+function imageMessage(text, images) {
+  return { role: 'user', content: [{ type: 'text', text }, ...images] };
+}
+
+test('chat payload accepts Files API and inline image blocks on user turns', () => {
+  const payload = normalizeChatPayload(
+    validChatPayload({
+      messages: [
+        { role: 'latest_reminder', content: '2026-12-06,星期日,Web,中文' },
+        imageMessage('这两张图有什么不同？', [
+          { type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+        ]),
+      ],
+    }),
+  );
+  assert.notEqual(payload, null);
+  assert.deepEqual(payload.messages[1].content, [
+    { type: 'text', text: '这两张图有什么不同？' },
+    { type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+  ]);
+  assert.equal(payloadHasFileImages(payload), true);
+  assert.equal(payloadHasFileImages(normalizeChatPayload(validChatPayload())), false);
+});
+
+test('chat payload rejects malformed or unsupported image blocks', () => {
+  const cases = [
+    { type: 'image', source: { type: 'file', file_id: 'not-a-file-id' } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/svg+xml', data: PNG_BASE64 } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'not base64!' } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } },
+    { type: 'image', source: { type: 'url', url: 'https://example.com/a.png' } },
+  ];
+  for (const image of cases) {
+    assert.equal(
+      normalizeChatPayload(
+        validChatPayload({ messages: [imageMessage('x', [image])] }),
+      ),
+      null,
+      JSON.stringify(image),
+    );
+  }
+  // Images are only valid on user turns; the API rejects them on assistant turns.
+  assert.equal(
+    normalizeChatPayload(
+      validChatPayload({
+        messages: [
+          { role: 'user', content: 'x' },
+          { role: 'assistant', content: [{ type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } }] },
+        ],
+      }),
+    ),
+    null,
+  );
+  // A custom endpoint has no Files API, so file references must be inline.
+  assert.equal(
+    normalizeChatPayload(
+      customChat({ messages: [imageMessage('x', [{ type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } }])] }),
+    ),
+    null,
+  );
+  assert.equal(
+    normalizeChatPayload(
+      validChatPayload({
+        messages: [
+          imageMessage('x', [
+            { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(MAX_IMAGE_BASE64_CHARS + 4) } },
+          ]),
+        ],
+      }),
+    ),
+    null,
+  );
+  assert.equal(normalizeImageBlock({ type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } }).source.type, 'file');
+});
+
+test('official upstream body keeps image blocks and file references set the beta header', async () => {
+  const payload = normalizeChatPayload(
+    validChatPayload({
+      messages: [
+        imageMessage('看图', [
+          { type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } },
+        ]),
+        { role: 'assistant', content: [{ type: 'text', text: '看到了' }] },
+        imageMessage('再看这张', [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } },
+        ]),
+      ],
+    }),
+  );
+  const body = buildUpstreamBody(payload);
+  assert.equal(body.messages[0].content[1].source.type, 'file');
+  assert.equal(body.messages[2].content[1].source.type, 'base64');
+
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    });
+  };
+  try {
+    await handleChatRequest(chatCtx({ resolve: async () => ({ value: 'sk-test' }) }), chatPost(payload));
+    assert.equal(captured.init.headers['anthropic-beta'], 'files-api-2025-04-14');
+    assert.equal(captured.init.headers['x-api-key'], 'sk-test');
+  } finally {
+    globalThis.fetch = original;
+  }
+
+  const textOnly = await (async () => {
+    const originalFetch = globalThis.fetch;
+    let seen = null;
+    globalThis.fetch = async (url, init) => {
+      seen = init;
+      return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream' },
+      });
+    };
+    try {
+      await handleChatRequest(chatCtx({ resolve: async () => ({ value: 'sk-test' }) }), chatPost(validChatPayload()));
+      return seen;
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  })();
+  assert.equal('anthropic-beta' in textOnly.headers, false);
+});
+
+test('custom image blocks map to each protocol and keep text-only shapes', () => {
+  const messages = [
+    { role: 'user', content: 'text only' },
+    { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+    imageMessage('看图', [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } }]),
+  ];
+  assert.deepEqual(toOpenAiMessages(messages), [
+    { role: 'user', content: 'text only' },
+    { role: 'assistant', content: 'answer' },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: '看图' },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,' + PNG_BASE64 } },
+      ],
+    },
+  ]);
+  assert.deepEqual(toResponsesInput(messages).slice(2), [
+    {
+      role: 'user',
+      content: [
+        { type: 'input_text', text: '看图' },
+        { type: 'input_image', image_url: 'data:image/png;base64,' + PNG_BASE64 },
+      ],
+    },
+  ]);
+
+  const openai = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ messages: [messages[2]] })),
+  );
+  assert.equal(openai.protocol, 'openai');
+  assert.equal(openai.body.messages[0].content[1].type, 'image_url');
+  const anthropic = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'anthropic', messages: [messages[2]] })),
+  );
+  assert.equal(anthropic.body.messages[0].content[1].source.type, 'base64');
+  const responses = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'openai-responses', messages: [messages[2]] })),
+  );
+  assert.equal(responses.body.input[0].content[1].type, 'input_image');
+});
+
+test('upload route sniffs the format, posts multipart and returns the file id', async () => {
+  const original = globalThis.fetch;
+  let captured = null;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init };
+    return Response.json({
+      id: 'file-api-Upload1234',
+      type: 'file',
+      size_bytes: PNG_BYTES.byteLength,
+      created_at: '2026-12-08T00:00:00+00:00',
+      filename: 'screenshot.png',
+      mime_type: 'image/png',
+    });
+  };
+  try {
+    const response = await handleFileUploadRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'image/png', 'x-file-name': encodeURIComponent('截图 1.png') },
+        body: PNG_BYTES,
+      }),
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.id, 'file-api-Upload1234');
+    assert.equal(body.name, '截图 1.png');
+    assert.equal(captured.url, 'https://api.deepseek.com/anthropic/v1/files');
+    assert.equal(captured.init.headers['x-api-key'], 'sk-test');
+    assert.equal(captured.init.headers['anthropic-beta'], 'files-api-2025-04-14');
+    assert.equal(captured.init.redirect, 'error');
+    assert.ok(captured.init.body instanceof FormData);
+    const part = captured.init.body.get('file');
+    assert.equal(part.name, '截图 1.png');
+    assert.equal(part.type, 'image/png');
+    assert.equal((await part.arrayBuffer()).byteLength, PNG_BYTES.byteLength);
+    assert.equal(captured.init.body.has('purpose'), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('upload route rejects unsupported or empty images before calling upstream', async () => {
+  const original = globalThis.fetch;
+  let called = 0;
+  globalThis.fetch = async () => {
+    called += 1;
+    return Response.json({ id: 'file-api-Upload1234' });
+  };
+  try {
+    const unsupported = await handleFileUploadRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'image/png' },
+        body: Buffer.from('<svg></svg>'),
+      }),
+    );
+    assert.equal(unsupported.status, 400);
+    assert.equal((await unsupported.json()).error, 'unsupported-image');
+
+    const empty = await handleFileUploadRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, { method: 'POST', body: '' }),
+    );
+    assert.equal(empty.status, 400);
+    assert.equal((await empty.json()).error, 'invalid-request');
+
+    const missingKey = await handleFileUploadRequest(
+      chatCtx({ resolve: async () => undefined }),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'image/png' },
+        body: PNG_BYTES,
+      }),
+    );
+    assert.equal(missingKey.status, 401);
+    assert.equal((await missingKey.json()).error, 'key-missing');
+    assert.equal(called, 0);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('upload route retries once with the plugin key and maps failures', async () => {
+  const original = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, init) => {
+    seen.push(init.headers['x-api-key']);
+    if (seen.length === 1) {
+      return new Response(JSON.stringify({ error: { message: 'invalid key' } }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return Response.json({ id: 'file-api-Retry1234', type: 'file' });
+  };
+  try {
+    const response = await handleFileUploadRequest(
+      chatCtx(keyStore({ [__test.PLUGIN_KEY_RECORD]: { kind: 'api-key', key: 'sk-plugin' } })),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'image/png', 'x-file-name': 'a.png' },
+        body: PNG_BYTES,
+      }),
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).id, 'file-api-Retry1234');
+    assert.deepEqual(seen, ['sk-shared-key', 'sk-plugin']);
+  } finally {
+    globalThis.fetch = original;
+  }
+
+  const failing = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: { message: 'too many uploads' } }), {
+      status: 429,
+      headers: { 'content-type': 'application/json' },
+    });
+  try {
+    const response = await handleFileUploadRequest(
+      chatCtx({ resolve: async () => ({ value: 'sk-test' }) }),
+      new Request('http://127.0.0.1:3080' + FILE_ROUTE_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'image/png' },
+        body: PNG_BYTES,
+      }),
+    );
+    assert.equal(response.status, 429);
+    const body = await response.json();
+    assert.equal(body.error, 'rate-limited');
+    assert.equal(body.message, 'too many uploads');
+  } finally {
+    globalThis.fetch = failing;
+  }
+});
+
+test('image sniffing ignores names and upload names stay safe', () => {
+  assert.equal(sniffImageMime(PNG_BYTES), 'image/png');
+  assert.equal(sniffImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg');
+  assert.equal(sniffImageMime(Buffer.from('GIF89a....', 'ascii')), 'image/gif');
+  assert.equal(sniffImageMime(Buffer.from('RIFF1234WEBPVP8 ', 'ascii')), 'image/webp');
+  assert.equal(sniffImageMime(Buffer.from('not an image', 'ascii')), '');
+  assert.equal(sniffImageMime(Buffer.alloc(0)), '');
+
+  const nameFor = (raw) =>
+    uploadFileName({ headers: { get: () => raw } }, 'image/png');
+  assert.equal(nameFor(encodeURIComponent('截图 1.png')), '截图 1.png');
+  assert.equal(nameFor(encodeURIComponent('../../evil.exe')), '.. .. evil.png');
+  assert.equal(nameFor(''), 'image.png');
+  assert.equal(nameFor(encodeURIComponent('scan-2026')), 'scan-2026.png');
+  assert.equal(MAX_UPLOAD_BYTES, 24 * 1024 * 1024);
+});
+
 
 test('models route maps the official listing and never returns the key', async () => {
   const original = globalThis.fetch;

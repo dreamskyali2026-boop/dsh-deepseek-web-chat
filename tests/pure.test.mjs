@@ -188,6 +188,13 @@ const {
   buildApiMessages,
   normalizeApiStore,
   normalizeApiSession,
+  normalizeApiMessage,
+  normalizeApiAttachment,
+  apiImageMimeOf,
+  apiImageBlocks,
+  apiUserContent,
+  apiDraftAttachment,
+  trimApiStoreMedia,
   loadApiStore,
   saveApiStore,
   createApiSession,
@@ -3589,6 +3596,230 @@ test('api request messages keep only complete rounds and respect the turn limit'
     { role: 'assistant', content: [{ type: 'text', text: 'partial' }] },
     { role: 'user', content: 'current' },
   ]);
+});
+
+/* --------------------------- image attachments --------------------------- */
+
+const API_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const API_PNG_DATA_URL = 'data:image/png;base64,' + API_PNG_BASE64;
+
+test('api image mime detection uses the declared type and falls back to the extension', () => {
+  assert.equal(apiImageMimeOf({ type: 'image/webp', name: 'a.bin' }), 'image/webp');
+  assert.equal(apiImageMimeOf({ type: '', name: 'Shot.JPEG' }), 'image/jpeg');
+  assert.equal(apiImageMimeOf({ type: 'application/pdf', name: 'a.pdf' }), '');
+  assert.equal(apiImageMimeOf(null), '');
+});
+
+test('api user messages keep image-only turns and drop unsupported attachments', () => {
+  const message = normalizeApiMessage({
+    id: 'u-img',
+    role: 'user',
+    text: '',
+    attachments: [
+      { id: 'img-1', kind: 'image', name: 'shot.png', mime: 'image/png', size: 68, thumb: API_PNG_DATA_URL },
+      { id: 'img-2', kind: 'image', name: 'bad.svg', mime: 'image/svg+xml', size: 10, thumb: API_PNG_DATA_URL },
+      { id: 'img-3', kind: 'document', mime: 'image/png', name: 'doc', size: 1 },
+      { id: 'img-4', kind: 'image', name: 'broken.png', mime: 'image/png', size: 1, thumb: 'javascript:alert(1)' },
+    ],
+  });
+  assert.equal(message.text, '');
+  assert.equal(message.attachments.length, 1);
+  assert.equal(message.attachments[0].name, 'shot.png');
+  assert.equal(message.attachments[0].kind, 'image');
+
+  const textOnly = normalizeApiMessage({ id: 'u-empty', role: 'user', text: '   ', attachments: [] });
+  assert.equal(textOnly, null);
+  const withList = normalizeApiMessage({ id: 'u-text', role: 'user', text: 'hi' });
+  assert.equal('attachments' in withList, false);
+});
+
+test('api user content prefers file ids for official and inline copies elsewhere', () => {
+  const attachments = [
+    { id: 'img-1', kind: 'image', mime: 'image/png', fileId: 'file-api-AbC123xy', data: API_PNG_DATA_URL },
+    { id: 'img-2', kind: 'image', mime: 'image/png', data: API_PNG_DATA_URL },
+  ];
+  assert.deepEqual(apiUserContent({ text: '看图', attachments }, { providerId: 'official' }), [
+    { type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } },
+    { type: 'image', source: { type: 'base64', media_type: 'image/png', data: API_PNG_BASE64 } },
+    { type: 'text', text: '看图' },
+  ]);
+  const custom = apiUserContent({ text: '看图', attachments }, { providerId: 'custom' });
+  assert.equal(custom.length, 3);
+  assert.deepEqual(custom[0], {
+    type: 'image',
+    source: { type: 'base64', media_type: 'image/png', data: API_PNG_BASE64 },
+  });
+  assert.equal(
+    apiUserContent(
+      { text: '', attachments: [{ id: 'only-file', mime: 'image/png', fileId: 'file-api-AbC123xy' }] },
+      { providerId: 'custom' },
+    ),
+    '',
+  );
+  assert.equal(apiUserContent({ text: 'hello' }, {}), 'hello');
+  assert.equal(
+    apiUserContent({ text: 'hello', attachments }, { providerId: 'official', includeImages: false }),
+    'hello',
+  );
+  assert.deepEqual(apiImageBlocks(attachments[0], { providerId: 'official' }), {
+    type: 'image',
+    source: { type: 'file', file_id: 'file-api-AbC123xy' },
+  });
+  assert.equal(apiImageBlocks({ id: 'x', mime: 'image/png', data: 'data:image/png;base64,' }, {}), null);
+});
+
+test('api request messages carry image blocks and trim inline history by budget', () => {
+  const now = new Date(2026, 11, 6);
+  const session = {
+    messages: [
+      { id: 'u1', role: 'user', text: '第一张', attachments: [{ id: 'i1', mime: 'image/png', fileId: 'file-api-AbC123xy' }] },
+      { id: 'a1', role: 'assistant', status: 'done', blocks: [{ type: 'text', text: '一' }] },
+      { id: 'u2', role: 'user', text: '', attachments: [{ id: 'i2', mime: 'image/png', data: API_PNG_DATA_URL }] },
+      { id: 'a2', role: 'assistant', status: 'done', blocks: [{ type: 'text', text: '二' }] },
+    ],
+  };
+  const question = { text: '再看', attachments: [{ id: 'i3', mime: 'image/png', data: API_PNG_DATA_URL }] };
+
+  const official = buildApiMessages(session, question, {
+    turns: 20,
+    locale: 'zh',
+    now,
+    providerId: 'official',
+  });
+  assert.deepEqual(official[1], {
+    role: 'user',
+    content: [
+      { type: 'image', source: { type: 'file', file_id: 'file-api-AbC123xy' } },
+      { type: 'text', text: '第一张' },
+    ],
+  });
+  assert.deepEqual(official[3], {
+    role: 'user',
+    content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: API_PNG_BASE64 } }],
+  });
+  assert.deepEqual(official[5], {
+    role: 'user',
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: API_PNG_BASE64 } },
+      { type: 'text', text: '再看' },
+    ],
+  });
+  assert.equal(official.length, 6);
+
+  // A custom provider cannot read file ids: that turn keeps only its text, and
+  // an image-only turn without inline bytes disappears with its answer.
+  const custom = buildApiMessages(session, '继续', {
+    turns: 20,
+    locale: 'zh',
+    now,
+    providerId: 'custom',
+    reminder: false,
+  });
+  assert.deepEqual(custom[0], { role: 'user', content: '第一张' });
+  assert.deepEqual(custom[1], { role: 'assistant', content: [{ type: 'text', text: '一' }] });
+  assert.equal(custom[2].content[0].type, 'image');
+  assert.equal(custom[custom.length - 1].content, '继续');
+
+  const tight = buildApiMessages(session, '继续', {
+    turns: 20,
+    locale: 'zh',
+    now,
+    providerId: 'custom',
+    reminder: false,
+    imageBudget: 16,
+  });
+  assert.equal(
+    tight.some((message) => Array.isArray(message.content) && message.content.some((block) => block.type === 'image')),
+    false,
+  );
+});
+
+test('api draft attachments persist file ids for official and inline copies for custom', () => {
+  const draft = {
+    id: 'img-1',
+    name: 'a.png',
+    mime: 'image/png',
+    size: 68,
+    thumb: API_PNG_DATA_URL,
+    data: API_PNG_DATA_URL,
+    view: API_PNG_DATA_URL,
+    fileId: 'file-api-AbC123xy',
+  };
+  const custom = apiDraftAttachment(draft, { inline: true });
+  assert.equal(custom.data, API_PNG_DATA_URL);
+  assert.equal(custom.fileId, 'file-api-AbC123xy');
+  assert.equal(custom.view, API_PNG_DATA_URL);
+  const official = apiDraftAttachment(draft, { inline: false });
+  assert.equal('data' in official, false);
+  assert.equal(official.fileId, 'file-api-AbC123xy');
+});
+
+test('api store media budget keeps newest thumbnails and drops oversized inline copies', () => {
+  const huge = 'data:image/png;base64,' + 'A'.repeat(2000000);
+  const sessions = [
+    {
+      id: 's1',
+      updatedAt: 2,
+      messages: [
+        {
+          role: 'user',
+          text: 'newest',
+          attachments: [{ id: 'a1', mime: 'image/png', thumb: API_PNG_DATA_URL, data: huge, fileId: 'file-api-AbC123xy' }],
+        },
+      ],
+    },
+    {
+      id: 's2',
+      updatedAt: 1,
+      messages: [
+        {
+          role: 'user',
+          text: 'older',
+          attachments: [{ id: 'a2', mime: 'image/png', thumb: API_PNG_DATA_URL, data: API_PNG_DATA_URL }],
+        },
+      ],
+    },
+  ];
+  trimApiStoreMedia(sessions);
+  assert.equal('thumb' in sessions[0].messages[0].attachments[0], true);
+  assert.equal('data' in sessions[0].messages[0].attachments[0], false);
+  assert.equal(sessions[1].messages[0].attachments[0].data, API_PNG_DATA_URL);
+
+  const store = normalizeApiStore({
+    sessions: [
+      {
+        id: 'chat-1',
+        title: '',
+        createdAt: 1,
+        updatedAt: 1,
+        model: 'deepseek-flash',
+        messages: [
+          {
+            id: 'u1',
+            role: 'user',
+            text: '',
+            attachments: [{ name: 'a.png', mime: 'image/png', size: 68, thumb: API_PNG_DATA_URL }],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(store.sessions.length, 1);
+  assert.equal(store.sessions[0].messages[0].attachments.length, 1);
+  assert.equal(store.sessions[0].messages[0].text, '');
+});
+
+test('image-only turns still produce a title input from their file names', () => {
+  assert.deepEqual(
+    apiTitleInput({
+      messages: [
+        { role: 'user', text: '', attachments: [{ name: 'architecture.png' }] },
+        { role: 'assistant', status: 'done', blocks: [{ type: 'text', text: '看到了' }] },
+      ],
+    }),
+    { count: 1, messages: [{ turn: 1, text: 'architecture.png' }] },
+  );
 });
 
 test('api streaming events merge text, thinking signatures, usage and title', () => {
