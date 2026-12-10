@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.13.0';
+    const PLUGIN_VERSION = '3.14.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -130,6 +130,14 @@ window.__ModuleLoader__.load({
     const API_SEARCH_TARGET_MS = 2400;
     /** Characters a snippet may start right after, so it never opens mid-word. */
     const API_SEARCH_BOUNDARY = /[\s，。；：、,.;:!?！？)\]】]/;
+    // Web → API migration (V3.14): move a finished web discussion into an API
+    // conversation when the web quota runs out. Only complete question/answer
+    // pairs travel, because the API history builder sends paired turns.
+    const API_MIGRATE_SCOPES = Object.freeze(['all', 'recent', 'conclusion']);
+    /** "Recent" keeps the last six question/answer pairs. */
+    const API_MIGRATE_RECENT_TURNS = 6;
+    /** Conservative context estimate used only to warn before a migration. */
+    const API_MIGRATE_CONTEXT_TOKENS = 128000;
     // Image attachments: the composer prepares three renditions of every picture
     // (thumbnail for the transcript, inline copy for custom providers, view copy
     // for the lightbox) and uploads the original-or-downscaled file to the
@@ -2038,6 +2046,30 @@ window.__ModuleLoader__.load({
       'menu.reverseNew': '带 Harness 上下文开新对话…',
       'menu.diagnostics': '页面诊断',
       'menu.settings': '设置…',
+      'migrate.menu': '搬到 API 继续…',
+      'migrate.menuHint': '把当前网页对话搬进 API 会话；网页额度用完时可以接着聊',
+      'migrate.title': '搬到 API 继续',
+      'migrate.desc': '把这段网页讨论搬进一个新的 API 会话，网页额度用完后还能接着聊；网页对话本身不受影响。',
+      'migrate.scope': '搬多少',
+      'migrate.scope.all': '整段对话',
+      'migrate.scope.recent': '最近 6 轮',
+      'migrate.scope.conclusion': '只带结论',
+      'migrate.scope.conclusionHint': '只保留最后一问一答，接着结论往下聊。',
+      'migrate.stats': '{messages} 条消息 · {turns} 轮 · {chars} 字符',
+      'migrate.tokens': '约 {tokens} token；下次提问实际发送最近 {turns} 轮（约 {windowTokens} token）',
+      'migrate.hidden': '更早的 {turns} 轮会保留在会话里，但不会发给模型；可在「设置 → API 聊天 → 上下文轮数」里调高。',
+      'migrate.overContext': '估算 {tokens} token，可能超过 128k 上下文。',
+      'migrate.target': '目标',
+      'migrate.targetHint': '可在 API 输入框右下角切换供应商和模型。',
+      'migrate.keyMissing': '这个目标还没有可用的 API Key，搬过去后需要先到设置里配置。',
+      'migrate.truncated': '网页对话太长，只抓到了其中一部分；更旧的消息可能缺失。',
+      'migrate.trimmed': '超出单个会话的存储上限，已只保留最近的部分。',
+      'migrate.limit': '会话列表已满 {count} 个，搬入时会移除最旧的一个。',
+      'migrate.note': '只搬文字：不搬图片、附件和登录态；迁移后网页讨论仍然保留；末尾还没回复的提问不会搬入。',
+      'migrate.confirm': '搬过去',
+      'migrate.done': '已搬入 API 会话（{count} 条消息），继续聊吧',
+      'migrate.empty': '没有可搬的问答',
+      'migrate.failed': '搬入失败，请重试',
       'preview.format': '交接格式',
       'preview.format.raw': '原文',
       'preview.format.summary': '结构化摘要',
@@ -2541,6 +2573,10 @@ window.__ModuleLoader__.load({
       'api.thinkingLabel': '已深度思考（{seconds} 秒）',
       'api.thinkingRunning': '正在思考…',
       'api.session': '对话',
+      'api.origin.badge': '网页',
+      'api.origin.tip': '来自网页对话：{title}',
+      'api.origin.untitled': '未命名网页对话',
+      'api.origin.back': '回到网页',
       'api.delete': '删除对话',
       'api.confirmDelete': '删除这个对话？',
       'api.costNotice': 'API 模式按 token 计费。',
@@ -2706,6 +2742,30 @@ window.__ModuleLoader__.load({
       'menu.reverseNew': 'Open a new chat with Harness context…',
       'menu.diagnostics': 'Page diagnostics',
       'menu.settings': 'Settings…',
+      'migrate.menu': 'Continue in API…',
+      'migrate.menuHint': 'Move this web conversation into an API chat when the web quota runs out',
+      'migrate.title': 'Continue in API',
+      'migrate.desc': 'Move this web discussion into a new API chat so it can continue after the web quota runs out. The web conversation is left untouched.',
+      'migrate.scope': 'What to move',
+      'migrate.scope.all': 'Whole conversation',
+      'migrate.scope.recent': 'Last 6 turns',
+      'migrate.scope.conclusion': 'Conclusion only',
+      'migrate.scope.conclusionHint': 'Keep just the last question and answer, then continue from the conclusion.',
+      'migrate.stats': '{messages} messages · {turns} turns · {chars} characters',
+      'migrate.tokens': 'About {tokens} tokens; the next question sends the last {turns} turns (about {windowTokens} tokens)',
+      'migrate.hidden': 'The earlier {turns} turns stay in the chat but are not sent to the model. Raise "Context turns" in Settings → API chat to include more.',
+      'migrate.overContext': 'About {tokens} tokens, possibly beyond the 128k context window.',
+      'migrate.target': 'Target',
+      'migrate.targetHint': 'Switch provider and model from the model button under the API composer.',
+      'migrate.keyMissing': 'This target has no usable API key yet. Configure it in Settings after moving.',
+      'migrate.truncated': 'The web conversation is long; only part of it was captured, so older messages may be missing.',
+      'migrate.trimmed': 'The conversation exceeded the per-chat storage bound, so only the most recent part was kept.',
+      'migrate.limit': 'The chat list is full ({count}); moving will remove the oldest chat.',
+      'migrate.note': 'Text only: images, attachments and the sign-in session stay behind. The web discussion remains after moving; a trailing question without a reply is not moved.',
+      'migrate.confirm': 'Move it',
+      'migrate.done': 'Moved into an API chat ({count} messages). Continue there.',
+      'migrate.empty': 'No question/answer pairs to move',
+      'migrate.failed': 'Could not move the conversation. Try again.',
       'preview.format': 'Format',
       'preview.format.raw': 'Transcript',
       'preview.format.summary': 'Structured summary',
@@ -3224,6 +3284,10 @@ window.__ModuleLoader__.load({
       'api.thinkingLabel': 'Thought for {seconds}s',
       'api.thinkingRunning': 'Thinking…',
       'api.session': 'Chat',
+      'api.origin.badge': 'Web',
+      'api.origin.tip': 'Migrated from the web chat: {title}',
+      'api.origin.untitled': 'Untitled web chat',
+      'api.origin.back': 'Back to web',
       'api.delete': 'Delete chat',
       'api.confirmDelete': 'Delete this chat?',
       'api.costNotice': 'API mode bills per token.',
@@ -3821,6 +3885,90 @@ window.__ModuleLoader__.load({
   border-radius: 12px;
   background: var(--dsw-alias-bg-layer-1);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+.dsh-dsc-migrate-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.dsh-dsc-migrate-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+}
+.dsh-dsc-migrate-source-title {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dsh-dsc-migrate-source-url {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dsh-dsc-migrate-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dsh-dsc-migrate-target {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.dsh-dsc-migrate-warn {
+  margin: 0;
+  color: #d9a441;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.dsh-dsc-migrate-note {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.dsh-dsc-api-origin {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dsh-dsc-api-origin:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-item-origin {
+  flex: none;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 10px;
+  line-height: 16px;
 }
 .dsh-dsc-seat {
   width: 100%;
@@ -7606,6 +7754,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         messages.push(message);
       }
       const createdAt = Number.isFinite(session.createdAt) ? session.createdAt : apiNow();
+      const origin = normalizeApiOrigin(session.origin);
       return {
         id,
         title: typeof session.title === 'string' ? session.title.trim().slice(0, 80) : '',
@@ -7614,6 +7763,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         updatedAt: Number.isFinite(session.updatedAt) ? session.updatedAt : createdAt,
         model: API_MODELS.some((model) => model.id === session.model) ? session.model : DEFAULT_SETTINGS.apiModel,
         messages,
+        ...(origin === null ? {} : { origin }),
       };
     }
 
@@ -7716,6 +7866,147 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         model: API_MODELS.some((entry) => entry.id === model) ? model : DEFAULT_SETTINGS.apiModel,
         messages: [],
       };
+    }
+
+    /**
+     * Normalize the provenance record of a session migrated from the web panel.
+     * Unknown shapes are dropped rather than trusted, like every other stored
+     * record this plugin reads back.
+     * @param value - raw `origin` field.
+     * @returns `{ kind, title, url, at }`, or null when it is not a web origin.
+     */
+    function normalizeApiOrigin(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+      if (value.kind !== 'web') return null;
+      return {
+        kind: 'web',
+        title: typeof value.title === 'string' ? value.title.trim().slice(0, 160) : '',
+        url: normalizeSourceUrl(value.url),
+        at: Number.isFinite(value.at) ? Math.max(0, Math.round(value.at)) : 0,
+      };
+    }
+
+    /**
+     * Group captured web messages into complete question/answer pairs. A
+     * trailing question without a reply is dropped: the API history builder
+     * only sends paired turns, so it would never reach the model anyway.
+     * @param messages - captured `{ role, text }` rows.
+     * @returns pairs of `[user, assistant]`.
+     */
+    function apiMigrationPairs(messages) {
+      const pairs = [];
+      let pending = null;
+      for (const message of Array.isArray(messages) ? messages : []) {
+        if (message === null || typeof message !== 'object') continue;
+        const text = typeof message.text === 'string' ? message.text.trim() : '';
+        if (text === '') continue;
+        if (message.role === 'user') {
+          pending = { role: 'user', text };
+          continue;
+        }
+        if (message.role === 'assistant' && pending !== null) {
+          pairs.push([pending, { role: 'assistant', text }]);
+          pending = null;
+        }
+      }
+      return pairs;
+    }
+
+    /**
+     * Pick the messages a migration scope carries.
+     * @param messages - captured rows.
+     * @param scope - 'all' | 'recent' | 'conclusion'.
+     * @returns flattened `{ role, text }` rows starting with a question.
+     */
+    function selectApiMigrationMessages(messages, scope) {
+      const pairs = apiMigrationPairs(messages);
+      const name = API_MIGRATE_SCOPES.includes(scope) ? scope : 'all';
+      const keep =
+        name === 'recent' ? API_MIGRATE_RECENT_TURNS : name === 'conclusion' ? 1 : Math.max(0, pairs.length);
+      const rows = pairs.slice(Math.max(0, pairs.length - keep));
+      return rows.flatMap((pair) => pair.map((message) => ({ role: message.role, text: message.text })));
+    }
+
+    /**
+     * Trim a migration from the oldest pair so the newest discussion fits the
+     * per-session store bounds. `normalizeApiSession` truncates from the front,
+     * so trimming here is what keeps the latest turns instead of losing them.
+     * @param messages - flattened pairs.
+     * @param options - `{ maxMessages, maxChars }`.
+     * @returns `{ messages, chars, dropped }`.
+     */
+    function fitApiMigrationMessages(messages, options) {
+      const config = options !== null && typeof options === 'object' ? options : {};
+      const maxMessages = Number.isFinite(config.maxMessages)
+        ? Math.max(2, Math.round(config.maxMessages))
+        : API_MESSAGE_LIMIT;
+      const maxChars = Number.isFinite(config.maxChars) ? Math.max(1, Math.round(config.maxChars)) : API_TEXT_LIMIT;
+      const list = Array.isArray(messages) ? messages : [];
+      const kept = [];
+      let chars = 0;
+      for (let index = list.length - 2; index >= 0; index -= 2) {
+        const user = list[index];
+        const assistant = list[index + 1];
+        if (user === undefined || assistant === undefined) continue;
+        const length = String(user.text || '').length + String(assistant.text || '').length;
+        if (kept.length > 0 && kept.length + 2 > maxMessages) break;
+        if (kept.length > 0 && chars + length > maxChars) break;
+        kept.unshift({ role: 'user', text: String(user.text || '') }, { role: 'assistant', text: String(assistant.text || '') });
+        chars += length;
+      }
+      return { messages: kept, chars, dropped: Math.max(0, list.length - kept.length) };
+    }
+
+    /**
+     * Everything the migration dialog and the commit share: the selected rows,
+     * the store-bounded rows, and how much of them the next API request will
+     * actually send (the history window is capped by the user's setting).
+     * @param messages - captured rows.
+     * @param scope - migration scope.
+     * @param turns - configured history turns.
+     */
+    function apiMigrationPlan(messages, scope, turns) {
+      const selected = selectApiMigrationMessages(messages, scope);
+      const fitted = fitApiMigrationMessages(selected, { maxMessages: API_MESSAGE_LIMIT, maxChars: API_TEXT_LIMIT });
+      const rows = fitted.messages;
+      const pairCount = Math.floor(rows.length / 2);
+      const limit = Number.isFinite(turns)
+        ? Math.max(1, Math.min(API_HISTORY_MAX, Math.round(turns)))
+        : API_HISTORY_TURNS;
+      const windowTurns = Math.min(pairCount, limit);
+      const windowRows = windowTurns === 0 ? [] : rows.slice(rows.length - windowTurns * 2);
+      const tokens = rows.length === 0 ? 0 : estimateTokens(rows.map((row) => row.text).join('\n\n'));
+      const windowTokens =
+        windowRows.length === 0 ? 0 : estimateTokens(windowRows.map((row) => row.text).join('\n\n'));
+      return {
+        scope: API_MIGRATE_SCOPES.includes(scope) ? scope : 'all',
+        messages: rows,
+        count: rows.length,
+        turns: pairCount,
+        chars: fitted.chars,
+        tokens,
+        windowTurns,
+        windowTokens,
+        hiddenTurns: Math.max(0, pairCount - windowTurns),
+        dropped: fitted.dropped,
+        overContext: tokens > API_MIGRATE_CONTEXT_TOKENS,
+      };
+    }
+
+    /**
+     * Name a migrated conversation: the web page title when it names the
+     * discussion, otherwise the first question.
+     * @param sourceTitle - captured page title.
+     * @param messages - migrated rows.
+     * @returns a title of at most 80 characters.
+     */
+    function migrationTitle(sourceTitle, messages) {
+      const cleaned = cleanPageTitle(sourceTitle);
+      if (cleaned !== '') return cleaned.slice(0, 80);
+      const first = (Array.isArray(messages) ? messages : []).find((message) => message.role === 'user');
+      const text =
+        first !== undefined && typeof first.text === 'string' ? first.text.replace(/\s+/gu, ' ').trim() : '';
+      return text.slice(0, 40);
     }
 
     /** The Chinese/English date line the API expects before a question. */
@@ -10387,6 +10678,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           : null;
 
       const title = activeSession !== null && activeSession.title !== '' ? activeSession.title : t('api.untitled');
+      const origin = activeSession !== null && activeSession.origin !== undefined ? activeSession.origin : null;
 
       /**
        * Close the dialog and hand the keyboard position back to the button that
@@ -10629,6 +10921,20 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               'div',
               { className: 'dsh-dsc-api-top' },
               messages.length > 0 ? h('div', { className: 'dsh-dsc-api-title' }, title) : null,
+              messages.length > 0 && origin !== null
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-dsc-api-origin',
+                      title: t('api.origin.tip', {
+                        title: origin.title === '' ? t('api.origin.untitled') : origin.title,
+                      }),
+                      onClick: () => updateSetting('chatSource', 'web'),
+                    },
+                    t('api.origin.back'),
+                  )
+                : null,
             )
           : null;
 
@@ -11333,6 +11639,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                             { className: 'dsh-dsc-api-item-title' },
                             session.title === '' ? t('api.untitled') : session.title,
                           ),
+                          session.origin !== undefined
+                            ? h(
+                                'span',
+                                {
+                                  className: 'dsh-dsc-api-item-origin',
+                                  title: t('api.origin.tip', {
+                                    title:
+                                      session.origin.title === ''
+                                        ? t('api.origin.untitled')
+                                        : session.origin.title,
+                                  }),
+                                },
+                                t('api.origin.badge'),
+                              )
+                            : null,
                           h(
                             'button',
                             {
@@ -11923,6 +12244,27 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, focusable: false },
         h('path', {
           d: 'M4 12h11M11 6l6 6-6 6',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+      );
+    }
+
+    function MigrateGlyph({ size = 13 }) {
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', 'aria-hidden': true, focusable: false },
+        h('path', {
+          d: 'M4 7h11M4 7l3-3M4 7l3 3',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+        h('path', {
+          d: 'M20 17H9M20 17l-3-3M20 17l-3 3',
           stroke: 'currentColor',
           strokeWidth: 1.8,
           strokeLinecap: 'round',
@@ -14428,6 +14770,122 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return h('div', { ref: seatRef, className: 'dsh-dsc-seat', 'aria-hidden': true });
     }
 
+    /**
+     * Web → API migration preview (V3.14). This stays a pure view: ChatPanel
+     * owns the capture state and the storage write, so the dialog can be
+     * rendered directly in tests.
+     * @param props - translator, captured conversation, plan and callbacks.
+     */
+    function MigrationDialog({ t, migrate, plan, model, targetName, keyMissing, onScope, onClose, onConfirm }) {
+      return h(
+        'div',
+        { className: 'dsh-dsc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('migrate.title') },
+        h(
+          'div',
+          { className: 'dsh-dsc-modal-card dsh-dsc-modal-settings' },
+          h(
+            'div',
+            { className: 'dsh-dsc-preview-head' },
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-head-copy' },
+              h('h2', { className: 'dsh-dsc-heading' }, t('migrate.title')),
+              h('p', { className: 'dsh-dsc-text' }, t('migrate.desc')),
+            ),
+            h(IconButton, { label: t('settings.close'), onClick: onClose }, h(CloseGlyph, { size: 14 })),
+          ),
+          h(
+            'div',
+            { className: 'dsh-dsc-migrate-body' },
+            h(
+              'div',
+              { className: 'dsh-dsc-migrate-source' },
+              h(
+                'span',
+                { className: 'dsh-dsc-migrate-source-title' },
+                migrate.sourceTitle === '' ? t('api.origin.untitled') : migrate.sourceTitle,
+              ),
+              migrate.sourceUrl === ''
+                ? null
+                : h('span', { className: 'dsh-dsc-migrate-source-url' }, migrate.sourceUrl),
+            ),
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-line' },
+              h('span', null, t('migrate.scope')),
+              API_MIGRATE_SCOPES.map((scope) =>
+                h(
+                  'button',
+                  {
+                    key: scope,
+                    type: 'button',
+                    className: 'dsh-dsc-chip',
+                    'data-active': migrate.scope === scope,
+                    'aria-pressed': migrate.scope === scope,
+                    onClick: () => onScope(scope),
+                  },
+                  t('migrate.scope.' + scope),
+                ),
+              ),
+            ),
+            migrate.scope === 'conclusion'
+              ? h('p', { className: 'dsh-dsc-migrate-note' }, t('migrate.scope.conclusionHint'))
+              : null,
+            h(
+              'div',
+              { className: 'dsh-dsc-migrate-meta' },
+              h('span', null, t('migrate.stats', { messages: plan.count, turns: plan.turns, chars: plan.chars })),
+              h(
+                'span',
+                null,
+                t('migrate.tokens', {
+                  tokens: plan.tokens,
+                  turns: plan.windowTurns,
+                  windowTokens: plan.windowTokens,
+                }),
+              ),
+            ),
+            plan.hiddenTurns > 0
+              ? h('p', { className: 'dsh-dsc-migrate-note' }, t('migrate.hidden', { turns: plan.hiddenTurns }))
+              : null,
+            plan.overContext
+              ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.overContext', { tokens: plan.tokens }))
+              : null,
+            plan.dropped > 0 ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.trimmed')) : null,
+            migrate.truncated ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.truncated')) : null,
+            migrate.sessionCount >= API_SESSION_LIMIT
+              ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.limit', { count: API_SESSION_LIMIT }))
+              : null,
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-line' },
+              h('span', null, t('migrate.target')),
+              h('span', { className: 'dsh-dsc-migrate-target' }, targetName + ' · ' + model),
+            ),
+            h('p', { className: 'dsh-dsc-migrate-note' }, t('migrate.targetHint')),
+            keyMissing ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.keyMissing')) : null,
+            h('p', { className: 'dsh-dsc-migrate-note' }, t('migrate.note')),
+          ),
+          h(
+            'div',
+            { className: 'dsh-dsc-footer-actions' },
+            h('span', { className: 'dsh-dsc-spacer' }),
+            h('button', { type: 'button', className: 'dsh-dsc-button', onClick: onClose }, t('preview.cancel')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-dsc-button dsh-dsc-primary',
+                disabled: plan.count === 0,
+                onClick: onConfirm,
+              },
+              t('migrate.confirm'),
+            ),
+          ),
+        ),
+      );
+    }
+
     function ChatPanel({
       back,
       open,
@@ -14509,6 +14967,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [providerForm, setProviderForm] = React.useState(null);
       const [providerBusy, setProviderBusy] = React.useState(false);
       const [providerNotice, setProviderNotice] = React.useState('');
+      // Web → API migration (V3.14): the captured conversation and the chosen
+      // scope while the dialog is open. Added after existing slots so earlier
+      // render-order indices stay stable.
+      const [migrate, setMigrate] = React.useState(null);
       const dockDragRef = React.useRef(null);
       const hostRef = React.useRef(null);
       const panelRootRef = React.useRef(null);
@@ -16026,6 +16488,132 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         [busy, onboarding, dismissOnboarding, phase, showToast, handoffErrorText, delivery, listTargets, t, maybeRefreshAfterFailure],
       );
 
+      /**
+       * Capture the current web conversation and open the migration dialog.
+       * One pass covers a normal discussion; a very long thread resumes from the
+       * guest checkpoint up to three segments before opening the preview.
+       */
+      const runMigrate = React.useCallback(async () => {
+        if (busy) return;
+        setMenuOpen(false);
+        const view = viewRef.current;
+        if (phase !== 'ready' || view === null) {
+          showToast(handoffErrorText('not-ready'));
+          return;
+        }
+        if (typeof view.executeJavaScript !== 'function') {
+          showToast(handoffErrorText('unsupported'));
+          return;
+        }
+        setBusy(true);
+        setProgress(0);
+        setElapsed(0);
+        progressBaseRef.current = 0;
+        try {
+          let result = await captureSegment(view, 'all', null, 20000, remoteSelectorsRef.current);
+          if (result.ok !== true) {
+            showToast(handoffErrorText(result.reason || 'failed'));
+            return;
+          }
+          const pageUrl = result.url;
+          const pageTitle = result.title;
+          let captured = Array.isArray(result.messages) ? result.messages : [];
+          let checkpoint = result.checkpoint === undefined ? null : result.checkpoint;
+          let done = result.done !== false;
+          let atStart = result.atStart !== false;
+          let segments = 1;
+          while (!done && segments < 3) {
+            progressBaseRef.current = captured.length;
+            result = await captureSegment(view, 'all', checkpoint, 20000, remoteSelectorsRef.current);
+            if (result.ok !== true) break;
+            captured = mergeCapturedMessages(captured, result.messages);
+            checkpoint = result.checkpoint === undefined ? checkpoint : result.checkpoint;
+            done = result.done === true;
+            atStart = atStart && result.atStart !== false;
+            segments += 1;
+          }
+          const messages = apiMigrationPairs(captured).flatMap((pair) =>
+            pair.map((message) => ({ role: message.role, text: message.text })),
+          );
+          if (messages.length === 0) {
+            showToast(t('migrate.empty'));
+            return;
+          }
+          setMigrate({
+            messages,
+            sourceUrl: normalizeSourceUrl(pageUrl),
+            sourceTitle: cleanPageTitle(pageTitle),
+            truncated: !done || !atStart,
+            scope: 'all',
+            sessionCount: loadApiStore().sessions.length,
+          });
+          track('dsc_migrate_open', { messages: messages.length, truncated: !done || !atStart ? 1 : 0 });
+        } catch (cause) {
+          const reason = cause instanceof Error && cause.message === 'handoff-timeout' ? 'timeout' : 'failed';
+          showToast(handoffErrorText(reason));
+        } finally {
+          setBusy(false);
+          setProgress(0);
+          setElapsed(0);
+          progressBaseRef.current = 0;
+        }
+      }, [busy, phase, showToast, handoffErrorText, t]);
+
+      /**
+       * Write the migrated session and switch the panel to the API surface. The
+       * API view mounts afterwards and reads the store from local storage, so no
+       * shared state has to cross the two components.
+       */
+      const commitMigration = React.useCallback(() => {
+        if (migrate === null) return;
+        const plan = apiMigrationPlan(migrate.messages, migrate.scope, settingsRef.current.apiHistoryTurns);
+        if (plan.messages.length === 0) {
+          showToast(t('migrate.empty'));
+          return;
+        }
+        const now = apiNow();
+        const session = createApiSession(settingsRef.current.apiModel);
+        session.title = migrationTitle(migrate.sourceTitle, plan.messages);
+        session.titleAt = 0;
+        session.createdAt = now;
+        session.updatedAt = now;
+        session.origin = {
+          kind: 'web',
+          title: migrate.sourceTitle,
+          url: migrate.sourceUrl,
+          at: now,
+        };
+        session.messages = plan.messages.map((message, index) => {
+          const row = {
+            id: newApiId(message.role === 'user' ? 'u' : 'a'),
+            role: message.role,
+            createdAt: now + index,
+          };
+          if (message.role === 'user') {
+            row.text = message.text;
+          } else {
+            row.blocks = [{ type: 'text', text: message.text }];
+            row.status = 'done';
+          }
+          return row;
+        });
+        const store = loadApiStore();
+        const sessions = [session, ...store.sessions].slice(0, API_SESSION_LIMIT);
+        if (!saveApiStore({ version: 1, activeId: session.id, sessions })) {
+          showToast(t('migrate.failed'));
+          return;
+        }
+        setMigrate(null);
+        updateSetting('chatSource', 'api');
+        showToast(t('migrate.done', { count: plan.messages.length }));
+        track('dsc_migrate_ok', {
+          scope: plan.scope,
+          messages: plan.messages.length,
+          turns: plan.turns,
+          dropped: plan.dropped > 0 ? 1 : 0,
+        });
+      }, [migrate, showToast, t, updateSetting]);
+
       const continueCapture = React.useCallback(async () => {
         if (busy || preview === null || preview.capture === null || preview.capture === undefined) return;
         if (preview.capture.done === true) return;
@@ -16161,6 +16749,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             setPreview(null);
             return;
           }
+          if (migrate !== null) {
+            setMigrate(null);
+            return;
+          }
           if (reloadConfirm) {
             setReloadConfirm(false);
             return;
@@ -16228,6 +16820,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         back,
         menuOpen,
         preview,
+        migrate,
         reloadConfirm,
         onboarding,
         dismissOnboarding,
@@ -17970,6 +18563,37 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               ),
             );
 
+      const migrateNode =
+        migrate === null
+          ? null
+          : (() => {
+              const plan = apiMigrationPlan(migrate.messages, migrate.scope, settings.apiHistoryTurns);
+              const target =
+                settings.apiProviderId === 'official'
+                  ? null
+                  : apiProviders.find((provider) => provider !== null && provider.id === settings.apiProviderId) || null;
+              const targetName =
+                settings.apiProviderId === 'official'
+                  ? t('settings.apiProvider.official')
+                  : target !== null
+                    ? target.name
+                    : settings.apiProviderId;
+              const keyMissing =
+                settings.apiProviderId === 'official'
+                  ? apiKeyState !== null && apiKeyState.configured === false
+                  : target !== null && target.keyConfigured !== true;
+              return h(MigrationDialog, {
+                t,
+                migrate,
+                plan,
+                model: settings.apiModel,
+                targetName,
+                keyMissing,
+                onScope: (scope) => setMigrate((current) => (current === null ? current : { ...current, scope })),
+                onClose: () => setMigrate(null),
+                onConfirm: commitMigration,
+              });
+            })();
       const reloadNode = reloadConfirm
         ? h(
             'div',
@@ -19309,6 +19933,22 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                       h('span', { className: 'dsh-dsc-menu-check' }, h(ChatGlyph, { size: 13 })),
                       h('span', null, t('menu.reverseNew')),
                     ),
+                    h('div', { className: 'dsh-dsc-menu-sep' }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'dsh-dsc-menu-item',
+                        title: t('migrate.menuHint'),
+                        onClick: () => {
+                          setMenuOpen(false);
+                          void runMigrate();
+                        },
+                      },
+                      h('span', { className: 'dsh-dsc-menu-check' }, h(MigrateGlyph, { size: 13 })),
+                      h('span', null, t('migrate.menu')),
+                    ),
                     reviewRecord !== null && reviewRecord.status === 'ready'
                       ? h(
                           'button',
@@ -19491,6 +20131,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             : null,
           reloadNode,
           previewNode,
+          migrateNode,
           apiMode ? null : onboardingNode,
           settingsNode,
           historyNode,
@@ -20476,6 +21117,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         SettingsSection,
         ChatPanel,
         ChatPanelTab,
+        MigrationDialog,
         createHandoffDelivery,
         ApiChat,
         API_MODELS,
@@ -20509,6 +21151,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         loadApiStore,
         saveApiStore,
         createApiSession,
+        normalizeApiOrigin,
+        apiMigrationPairs,
+        selectApiMigrationMessages,
+        fitApiMigrationMessages,
+        apiMigrationPlan,
+        migrationTitle,
+        API_MIGRATE_SCOPES,
+        API_MIGRATE_RECENT_TURNS,
+        API_MIGRATE_CONTEXT_TOKENS,
         apiErrorFromResponse,
         apiErrorLabel,
         apiKeySourceLabel,

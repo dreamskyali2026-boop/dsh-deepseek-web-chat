@@ -152,6 +152,7 @@ const {
   SettingsSection,
   ChatPanel,
   ChatPanelTab,
+  MigrationDialog,
   createHandoffDelivery,
   buildReverseContext,
   fillComposerWithRetry,
@@ -198,6 +199,14 @@ const {
   loadApiStore,
   saveApiStore,
   createApiSession,
+  normalizeApiOrigin,
+  apiMigrationPairs,
+  selectApiMigrationMessages,
+  fitApiMigrationMessages,
+  apiMigrationPlan,
+  migrationTitle,
+  API_MIGRATE_SCOPES,
+  API_MIGRATE_RECENT_TURNS,
   apiErrorFromResponse,
   apiErrorLabel,
   apiKeySourceLabel,
@@ -4965,6 +4974,157 @@ test('normalized sessions keep the title revision cursor', () => {
   });
   assert.equal(legacy.titleAt, 0);
   assert.equal(createApiSession('deepseek-flash').titleAt, 0);
+});
+
+test('web migration pairs keep complete question/answer turns only', () => {
+  const captured = [
+    { role: 'user', text: ' 第一问 ' },
+    { role: 'assistant', text: ' 第一答 ' },
+    { role: 'user', text: '第二问' },
+    { role: 'selection', text: '选中片段' },
+    { role: 'assistant', text: '第二答' },
+    { role: 'user', text: '还没回答的问题' },
+  ];
+  const pairs = apiMigrationPairs(captured);
+  assert.equal(pairs.length, 2);
+  assert.deepEqual(pairs[0], [
+    { role: 'user', text: '第一问' },
+    { role: 'assistant', text: '第一答' },
+  ]);
+  assert.deepEqual(selectApiMigrationMessages(captured, 'conclusion'), [
+    { role: 'user', text: '第二问' },
+    { role: 'assistant', text: '第二答' },
+  ]);
+});
+
+test('web migration scopes cap at the recent turns and the whole pair set', () => {
+  const captured = [];
+  for (let index = 0; index < API_MIGRATE_RECENT_TURNS + 3; index += 1) {
+    captured.push({ role: 'user', text: 'q' + index }, { role: 'assistant', text: 'a' + index });
+  }
+  assert.deepEqual(API_MIGRATE_SCOPES, ['all', 'recent', 'conclusion']);
+  const all = selectApiMigrationMessages(captured, 'all');
+  assert.equal(all.length, (API_MIGRATE_RECENT_TURNS + 3) * 2);
+  const recent = selectApiMigrationMessages(captured, 'recent');
+  assert.equal(recent.length, API_MIGRATE_RECENT_TURNS * 2);
+  assert.equal(recent[0].text, 'q3');
+  assert.equal(recent[recent.length - 1].text, 'a' + (API_MIGRATE_RECENT_TURNS + 2));
+  assert.deepEqual(selectApiMigrationMessages(captured, 'bogus'), all);
+});
+
+test('web migration trims from the oldest pair to fit the session bounds', () => {
+  const messages = [
+    { role: 'user', text: '1'.repeat(10) },
+    { role: 'assistant', text: '2'.repeat(10) },
+    { role: 'user', text: '3'.repeat(10) },
+    { role: 'assistant', text: '4'.repeat(10) },
+    { role: 'user', text: '5'.repeat(10) },
+    { role: 'assistant', text: '6'.repeat(10) },
+    { role: 'user', text: '7'.repeat(10) },
+    { role: 'assistant', text: '8'.repeat(10) },
+  ];
+  const byCount = fitApiMigrationMessages(messages, { maxMessages: 4, maxChars: 1000 });
+  assert.equal(byCount.messages.length, 4);
+  assert.equal(byCount.dropped, 4);
+  assert.equal(byCount.messages[0].text, '5'.repeat(10));
+  const byChars = fitApiMigrationMessages(messages, { maxMessages: 200, maxChars: 25 });
+  assert.equal(byChars.messages.length, 2);
+  assert.equal(byChars.messages[0].text, '7'.repeat(10));
+  assert.equal(byChars.chars, 20);
+});
+
+test('web migration plan separates stored rows from the request window', () => {
+  const messages = [];
+  for (let index = 0; index < 5; index += 1) {
+    messages.push({ role: 'user', text: '问题' + index }, { role: 'assistant', text: '回答' + index });
+  }
+  const plan = apiMigrationPlan(messages, 'all', 2);
+  assert.equal(plan.count, 10);
+  assert.equal(plan.turns, 5);
+  assert.equal(plan.windowTurns, 2);
+  assert.equal(plan.hiddenTurns, 3);
+  assert.ok(plan.tokens > plan.windowTokens);
+  assert.equal(plan.overContext, false);
+  const wide = apiMigrationPlan(messages, 'all', 60);
+  assert.equal(wide.windowTurns, 5);
+  assert.equal(wide.hiddenTurns, 0);
+  assert.equal(wide.messages.length, 10);
+});
+
+test('migration titles fall back from the page title to the first question', () => {
+  assert.equal(migrationTitle('支付重构', []), '支付重构');
+  assert.equal(
+    migrationTitle('DeepSeek - Into the Unknown', [{ role: 'user', text: '帮我修一下这个 bug' }]),
+    '帮我修一下这个 bug',
+  );
+  assert.equal(migrationTitle('', [{ role: 'user', text: 'x'.repeat(80) }]).length, 40);
+});
+
+test('migrated sessions persist their web origin and reject unknown shapes', () => {
+  const session = normalizeApiSession({
+    id: 'chat-origin-1',
+    title: '  网页讨论  ',
+    createdAt: 10,
+    updatedAt: 20,
+    model: 'deepseek-flash',
+    origin: { kind: 'web', title: ' 旧讨论 ', url: 'https://chat.deepseek.com/a/chat/s/abc', at: 12 },
+    messages: [
+      { role: 'user', text: '你好' },
+      { role: 'assistant', status: 'done', blocks: [{ type: 'text', text: '在' }] },
+    ],
+  });
+  assert.deepEqual(session.origin, {
+    kind: 'web',
+    title: '旧讨论',
+    url: 'https://chat.deepseek.com/a/chat/s/abc',
+    at: 12,
+  });
+  assert.equal(normalizeApiOrigin({ kind: 'web', title: 3, url: 'javascript:alert(1)', at: -5 }).url, '');
+  assert.equal(normalizeApiOrigin({ kind: 'api' }), null);
+  assert.equal(normalizeApiOrigin(null), null);
+  const legacy = normalizeApiSession({ id: 'chat-origin-2', messages: [] });
+  assert.equal('origin' in legacy, false);
+  saveApiStore({ version: 1, activeId: session.id, sessions: [session] });
+  const loaded = loadApiStore();
+  assert.deepEqual(loaded.sessions.find((row) => row.id === 'chat-origin-1').origin, session.origin);
+});
+
+test('migration dialog renders scope chips, stats and the preflight warnings', () => {
+  const messages = [];
+  for (let index = 0; index < 3; index += 1) {
+    messages.push({ role: 'user', text: '问' + index }, { role: 'assistant', text: '答' + index });
+  }
+  const plan = apiMigrationPlan(messages, 'recent', 20);
+  const node = MigrationDialog({
+    t,
+    migrate: {
+      messages,
+      sourceTitle: '来源讨论',
+      sourceUrl: 'https://chat.deepseek.com/a/chat/s/1',
+      truncated: true,
+      scope: 'recent',
+      sessionCount: 50,
+    },
+    plan,
+    model: 'deepseek-flash',
+    targetName: 'DeepSeek 官方',
+    keyMissing: true,
+    onScope() {},
+    onClose() {},
+    onConfirm() {},
+  });
+  const flat = JSON.stringify(node);
+  assert.match(flat, /dsh-dsc-migrate-body/);
+  assert.match(flat, /migrate\.scope\.all/);
+  assert.match(flat, /migrate\.scope\.recent/);
+  assert.match(flat, /migrate\.scope\.conclusion/);
+  assert.match(flat, /migrate\.stats\(messages=6,turns=3,chars=12\)/);
+  assert.match(flat, /migrate\.tokens\(/);
+  assert.match(flat, /migrate\.truncated/);
+  assert.match(flat, /migrate\.limit\(count=50\)/);
+  assert.match(flat, /migrate\.keyMissing/);
+  assert.match(flat, /DeepSeek 官方 · deepseek-flash/);
+  assert.match(flat, /migrate\.confirm/);
 });
 
 /* -------------------------- welcome greeting clock -------------------------- */
