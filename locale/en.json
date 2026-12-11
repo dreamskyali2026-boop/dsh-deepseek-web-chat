@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepSeek Web Chat",
-    "description": "Open DeepSeek Web Chat inside Harness, or switch to the official DeepSeek API / a custom endpoint; API chat supports image attachments and local chat search, and a web conversation can move into an API chat in one step; preview and hand the conversation off to the current task."
+    "description": "Open DeepSeek Web Chat inside Harness, or switch to the official DeepSeek API / a custom endpoint; API chat supports image attachments and local chat search; discussions move both ways between web, API and Harness — move a web chat into API, carry an API chat back to web, or preview and hand it off to Harness."
   }
 }

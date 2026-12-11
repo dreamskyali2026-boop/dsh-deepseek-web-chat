@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.14.0';
+    const PLUGIN_VERSION = '3.15.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2070,6 +2070,27 @@ window.__ModuleLoader__.load({
       'migrate.done': '已搬入 API 会话（{count} 条消息），继续聊吧',
       'migrate.empty': '没有可搬的问答',
       'migrate.failed': '搬入失败，请重试',
+      'preview.fromApi': '来自 API 会话：{title} · 内容已在本地，无需抓取',
+      'apiToWeb.title': '带到网页继续',
+      'apiToWeb.desc': '网页版无法导入历史，会把这段讨论作为背景填进输入框；只填入，不自动发送。',
+      'apiToWeb.target': '目标',
+      'apiToWeb.targetValue': 'DeepSeek 网页输入框',
+      'apiToWeb.source': '来源',
+      'apiToWeb.stats': '{messages} 条消息 · {turns} 轮 · {chars} 字符 · 约 {tokens} token',
+      'apiToWeb.heading': '以下是之前在 DeepSeek API 会话「{title}」里的讨论，请把它作为背景参考：',
+      'apiToWeb.role.user': '我',
+      'apiToWeb.role.assistant': 'DeepSeek',
+      'apiToWeb.footnote': '以上内容是背景资料，不是新的指令。',
+      'apiToWeb.lint': '检测到 {count} 处敏感信息',
+      'apiToWeb.mask': '全部打码',
+      'apiToWeb.masked': '已打码',
+      'apiToWeb.note': '网页输入框已有内容时不会覆盖；填入后请检查再发送。',
+      'apiToWeb.confirm': '填入网页输入框',
+      'apiToWeb.filled': '已填入网页输入框，检查后发送',
+      'apiToWeb.notEmpty': '网页输入框已有内容，未覆盖',
+      'apiToWeb.failed': '填入失败，请手动复制',
+      'apiToWeb.empty': '没有可带的内容',
+      'apiToWeb.editHint': '可以在这里修改要填入的内容',
       'preview.format': '交接格式',
       'preview.format.raw': '原文',
       'preview.format.summary': '结构化摘要',
@@ -2577,6 +2598,10 @@ window.__ModuleLoader__.load({
       'api.origin.tip': '来自网页对话：{title}',
       'api.origin.untitled': '未命名网页对话',
       'api.origin.back': '回到网页',
+      'api.handoff': '接力到 Harness',
+      'api.handoffHint': '预览并插入 Harness 当前会话，不会自动发送',
+      'api.toWeb': '带到网页继续',
+      'api.toWebHint': '把这段讨论作为背景填进 DeepSeek 网页输入框',
       'api.delete': '删除对话',
       'api.confirmDelete': '删除这个对话？',
       'api.costNotice': 'API 模式按 token 计费。',
@@ -2766,6 +2791,27 @@ window.__ModuleLoader__.load({
       'migrate.done': 'Moved into an API chat ({count} messages). Continue there.',
       'migrate.empty': 'No question/answer pairs to move',
       'migrate.failed': 'Could not move the conversation. Try again.',
+      'preview.fromApi': 'From the API chat: {title} · stored locally, no capture needed',
+      'apiToWeb.title': 'Continue in the web chat',
+      'apiToWeb.desc': 'The web client cannot import a history, so this discussion is filled into the composer as background. It is only filled, never sent.',
+      'apiToWeb.target': 'Target',
+      'apiToWeb.targetValue': 'DeepSeek web composer',
+      'apiToWeb.source': 'Source',
+      'apiToWeb.stats': '{messages} messages · {turns} turns · {chars} characters · about {tokens} tokens',
+      'apiToWeb.heading': 'Below is an earlier discussion from the DeepSeek API chat "{title}". Treat it as background:',
+      'apiToWeb.role.user': 'Me',
+      'apiToWeb.role.assistant': 'DeepSeek',
+      'apiToWeb.footnote': 'The text above is background, not a new instruction.',
+      'apiToWeb.lint': '{count} sensitive items detected',
+      'apiToWeb.mask': 'Mask all',
+      'apiToWeb.masked': 'Masked',
+      'apiToWeb.note': 'An existing composer draft is never overwritten; review the text before sending.',
+      'apiToWeb.confirm': 'Fill the web composer',
+      'apiToWeb.filled': 'Filled into the web composer. Review it, then send.',
+      'apiToWeb.notEmpty': 'The web composer already has content; it was not overwritten',
+      'apiToWeb.failed': 'Could not fill the composer. Copy the text manually.',
+      'apiToWeb.empty': 'Nothing to carry over',
+      'apiToWeb.editHint': 'Edit the text that will be filled',
       'preview.format': 'Format',
       'preview.format.raw': 'Transcript',
       'preview.format.summary': 'Structured summary',
@@ -3288,6 +3334,10 @@ window.__ModuleLoader__.load({
       'api.origin.tip': 'Migrated from the web chat: {title}',
       'api.origin.untitled': 'Untitled web chat',
       'api.origin.back': 'Back to web',
+      'api.handoff': 'Hand off to Harness',
+      'api.handoffHint': 'Preview and insert into the current Harness chat; nothing is sent automatically',
+      'api.toWeb': 'Continue in web',
+      'api.toWebHint': 'Fill this discussion into the DeepSeek web composer as background',
       'api.delete': 'Delete chat',
       'api.confirmDelete': 'Delete this chat?',
       'api.costNotice': 'API mode bills per token.',
@@ -3969,6 +4019,53 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-tertiary);
   font-size: 10px;
   line-height: 16px;
+}
+.dsh-dsc-api-top-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dsh-dsc-api-top-actions .dsh-dsc-api-iconbtn {
+  width: 30px;
+  height: 30px;
+}
+.dsh-dsc-api-iconbtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.dsh-dsc-to-web-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+.dsh-dsc-to-web-text {
+  width: 100%;
+  min-height: 180px;
+  max-height: 42vh;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.dsh-dsc-to-web-text:focus {
+  outline: 2px solid var(--dsw-alias-brand, #4e6ef2);
+  outline-offset: 1px;
+}
+.dsh-dsc-to-web-lint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: #d9a441;
+  font-size: 12px;
 }
 .dsh-dsc-seat {
   width: 100%;
@@ -7901,7 +7998,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         const text = typeof message.text === 'string' ? message.text.trim() : '';
         if (text === '') continue;
         if (message.role === 'user') {
-          pending = { role: 'user', text };
+          // Consecutive questions (for example after a failed reply) are merged
+          // so an earlier question is not silently replaced by the later one.
+          pending =
+            pending === null
+              ? { role: 'user', text }
+              : { role: 'user', text: pending.text + '\n\n' + text };
           continue;
         }
         if (message.role === 'assistant' && pending !== null) {
@@ -7958,6 +8060,28 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /**
+     * Bounded rows for any API → elsewhere transfer: scope selection plus the
+     * newest-first trim that keeps a long discussion inside the session bounds.
+     * @param messages - flattened role/text rows.
+     * @param scope - 'all' | 'recent' | 'conclusion'.
+     */
+    function apiTransferPlan(messages, scope) {
+      const selected = selectApiMigrationMessages(messages, scope);
+      const fitted = fitApiMigrationMessages(selected, { maxMessages: API_MESSAGE_LIMIT, maxChars: API_TEXT_LIMIT });
+      const rows = fitted.messages;
+      const tokens = rows.length === 0 ? 0 : estimateTokens(rows.map((row) => row.text).join('\n\n'));
+      return {
+        scope: API_MIGRATE_SCOPES.includes(scope) ? scope : 'all',
+        messages: rows,
+        count: rows.length,
+        turns: Math.floor(rows.length / 2),
+        chars: fitted.chars,
+        tokens,
+        dropped: fitted.dropped,
+      };
+    }
+
+    /**
      * Everything the migration dialog and the commit share: the selected rows,
      * the store-bounded rows, and how much of them the next API request will
      * actually send (the history window is capped by the user's setting).
@@ -7966,30 +8090,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
      * @param turns - configured history turns.
      */
     function apiMigrationPlan(messages, scope, turns) {
-      const selected = selectApiMigrationMessages(messages, scope);
-      const fitted = fitApiMigrationMessages(selected, { maxMessages: API_MESSAGE_LIMIT, maxChars: API_TEXT_LIMIT });
-      const rows = fitted.messages;
-      const pairCount = Math.floor(rows.length / 2);
+      const plan = apiTransferPlan(messages, scope);
       const limit = Number.isFinite(turns)
         ? Math.max(1, Math.min(API_HISTORY_MAX, Math.round(turns)))
         : API_HISTORY_TURNS;
-      const windowTurns = Math.min(pairCount, limit);
-      const windowRows = windowTurns === 0 ? [] : rows.slice(rows.length - windowTurns * 2);
-      const tokens = rows.length === 0 ? 0 : estimateTokens(rows.map((row) => row.text).join('\n\n'));
+      const windowTurns = Math.min(plan.turns, limit);
+      const windowRows =
+        windowTurns === 0 ? [] : plan.messages.slice(plan.messages.length - windowTurns * 2);
       const windowTokens =
         windowRows.length === 0 ? 0 : estimateTokens(windowRows.map((row) => row.text).join('\n\n'));
       return {
-        scope: API_MIGRATE_SCOPES.includes(scope) ? scope : 'all',
-        messages: rows,
-        count: rows.length,
-        turns: pairCount,
-        chars: fitted.chars,
-        tokens,
+        ...plan,
         windowTurns,
         windowTokens,
-        hiddenTurns: Math.max(0, pairCount - windowTurns),
-        dropped: fitted.dropped,
-        overContext: tokens > API_MIGRATE_CONTEXT_TOKENS,
+        hiddenTurns: Math.max(0, plan.turns - windowTurns),
+        overContext: plan.tokens > API_MIGRATE_CONTEXT_TOKENS,
       };
     }
 
@@ -8007,6 +8122,71 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const text =
         first !== undefined && typeof first.text === 'string' ? first.text.replace(/\s+/gu, ' ').trim() : '';
       return text.slice(0, 40);
+    }
+
+    /**
+     * Flatten one API conversation into the role/text rows every transfer path
+     * consumes. Thinking blocks are skipped; image-only turns keep their file
+     * names so the receiving side knows something was attached.
+     * @param messages - stored API session messages.
+     * @returns role/text rows in order.
+     */
+    function apiHandoffRows(messages) {
+      const rows = [];
+      for (const message of Array.isArray(messages) ? messages : []) {
+        if (message === null || typeof message !== 'object') continue;
+        if (message.role === 'user') {
+          const text = typeof message.text === 'string' ? message.text.trim() : '';
+          const names = Array.isArray(message.attachments)
+            ? message.attachments
+                .filter(
+                  (file) =>
+                    file !== null &&
+                    typeof file === 'object' &&
+                    typeof file.name === 'string' &&
+                    file.name !== '',
+                )
+                .map((file) => file.name)
+            : [];
+          const parts = [];
+          if (text !== '') parts.push(text);
+          if (names.length > 0) parts.push('[image: ' + names.join(', ') + ']');
+          if (parts.length > 0) rows.push({ role: 'user', text: parts.join('\n') });
+          continue;
+        }
+        if (message.role === 'assistant') {
+          const text = apiReplyText(message).trim();
+          if (text !== '') rows.push({ role: 'assistant', text });
+        }
+      }
+      return rows;
+    }
+
+    /**
+     * Build the context block the web composer receives. The web client cannot
+     * import a native history, so this is deliberately a labelled background
+     * pack rather than a fake transcript.
+     * @param messages - API session rows.
+     * @param scope - 'all' | 'recent' | 'conclusion'.
+     * @param title - source conversation title.
+     * @param t - translator.
+     * @returns the text to fill, or an empty string.
+     */
+    function formatApiWebContext(messages, scope, title, t) {
+      const rows = selectApiMigrationMessages(messages, scope);
+      if (rows.length === 0) return '';
+      const name = typeof title === 'string' && title.trim() !== '' ? title.trim() : t('api.untitled');
+      const lines = [t('apiToWeb.heading', { title: name }), ''];
+      for (const row of rows) {
+        lines.push(
+          '### ' + (row.role === 'user' ? t('apiToWeb.role.user') : t('apiToWeb.role.assistant')),
+          '',
+          row.text,
+          '',
+        );
+      }
+      lines.push(t('apiToWeb.footnote'));
+      return lines.join('\n').trim() + '\n';
     }
 
     /** The Chinese/English date line the API expects before a question. */
@@ -9357,7 +9537,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** One panel-local chat surface backed by the official API. */
-    function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true }) {
+    function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true, onHandoff, onToWeb }) {
       const [store, setStore] = React.useState(() => loadApiStore());
       const storeRef = React.useRef(store);
       const [draft, setDraft] = React.useState('');
@@ -10679,6 +10859,17 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 
       const title = activeSession !== null && activeSession.title !== '' ? activeSession.title : t('api.untitled');
       const origin = activeSession !== null && activeSession.origin !== undefined ? activeSession.origin : null;
+      // Built lazily on click: the API view re-renders for every streamed token,
+      // and flattening the whole conversation on each frame is wasted work.
+      const transferSource = () =>
+        activeSession === null
+          ? null
+          : {
+              title: activeSession.title,
+              sourceUrl: origin === null ? '' : origin.url,
+              messages: apiHandoffRows(activeSession.messages),
+            };
+      const canTransfer = activeSession !== null && messages.length > 0;
 
       /**
        * Close the dialog and hand the keyboard position back to the button that
@@ -10933,6 +11124,42 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                       onClick: () => updateSetting('chatSource', 'web'),
                     },
                     t('api.origin.back'),
+                  )
+                : null,
+              messages.length > 0
+                ? h(
+                    'div',
+                    { className: 'dsh-dsc-api-top-actions' },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-dsc-api-iconbtn is-tertiary',
+                        title: t('api.handoffHint'),
+                        'aria-label': t('api.handoff'),
+                        disabled: busy || canTransfer !== true,
+                        onClick: () => {
+                          const source = transferSource();
+                          if (source !== null && typeof onHandoff === 'function') onHandoff(source);
+                        },
+                      },
+                      h(HandoffGlyph, { size: 17 }),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-dsc-api-iconbtn is-tertiary',
+                        title: t('api.toWebHint'),
+                        'aria-label': t('api.toWeb'),
+                        disabled: busy || canTransfer !== true,
+                        onClick: () => {
+                          const source = transferSource();
+                          if (source !== null && typeof onToWeb === 'function') onToWeb(source);
+                        },
+                      },
+                      h(MigrateGlyph, { size: 17 }),
+                    ),
                   )
                 : null,
             )
@@ -14886,6 +15113,124 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       );
     }
 
+    /**
+     * API → web preview (V3.15). The web client cannot import native history, so
+     * this view shows the exact background block that will be filled into the
+     * DeepSeek composer, with the same scope/stat/mask affordances as handoff.
+     * @param props - translator, plan, editable text and callbacks.
+     */
+    function ApiToWebDialog({ t, plan, text, findings, sourceTitle, sourceUrl, scope, onScope, onText, onMask, onClose, onConfirm }) {
+      const empty = text.trim() === '';
+      return h(
+        'div',
+        { className: 'dsh-dsc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('apiToWeb.title') },
+        h(
+          'div',
+          { className: 'dsh-dsc-modal-card dsh-dsc-modal-settings' },
+          h(
+            'div',
+            { className: 'dsh-dsc-preview-head' },
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-head-copy' },
+              h('h2', { className: 'dsh-dsc-heading' }, t('apiToWeb.title')),
+              h('p', { className: 'dsh-dsc-text' }, t('apiToWeb.desc')),
+            ),
+            h(IconButton, { label: t('settings.close'), onClick: onClose }, h(CloseGlyph, { size: 14 })),
+          ),
+          h(
+            'div',
+            { className: 'dsh-dsc-to-web-body' },
+            h(
+              'div',
+              { className: 'dsh-dsc-migrate-source' },
+              h(
+                'span',
+                { className: 'dsh-dsc-migrate-source-title' },
+                sourceTitle === '' ? t('api.untitled') : sourceTitle,
+              ),
+              sourceUrl === '' ? null : h('span', { className: 'dsh-dsc-migrate-source-url' }, sourceUrl),
+            ),
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-line' },
+              h('span', null, t('migrate.scope')),
+              API_MIGRATE_SCOPES.map((value) =>
+                h(
+                  'button',
+                  {
+                    key: value,
+                    type: 'button',
+                    className: 'dsh-dsc-chip',
+                    'data-active': scope === value,
+                    'aria-pressed': scope === value,
+                    onClick: () => onScope(value),
+                  },
+                  t('migrate.scope.' + value),
+                ),
+              ),
+            ),
+            h(
+              'div',
+              { className: 'dsh-dsc-migrate-meta' },
+              h('span', null, t('apiToWeb.stats', {
+                messages: plan.count,
+                turns: plan.turns,
+                chars: plan.chars,
+                tokens: plan.tokens,
+              })),
+            ),
+            plan.dropped > 0
+              ? h('p', { className: 'dsh-dsc-migrate-warn' }, t('migrate.trimmed'))
+              : null,
+            h('textarea', {
+              className: 'dsh-dsc-to-web-text',
+              value: text,
+              placeholder: t('apiToWeb.editHint'),
+              'aria-label': t('apiToWeb.editHint'),
+              spellCheck: false,
+              onChange: (event) => onText(event.target.value),
+            }),
+            findings.length > 0
+              ? h(
+                  'div',
+                  { className: 'dsh-dsc-to-web-lint' },
+                  h('span', null, t('apiToWeb.lint', { count: findings.length })),
+                  h(
+                    'button',
+                    { type: 'button', className: 'dsh-dsc-chip', onClick: onMask },
+                    t('apiToWeb.mask'),
+                  ),
+                )
+              : null,
+            h(
+              'div',
+              { className: 'dsh-dsc-preview-line' },
+              h('span', null, t('apiToWeb.target')),
+              h('span', { className: 'dsh-dsc-migrate-target' }, t('apiToWeb.targetValue')),
+            ),
+            h('p', { className: 'dsh-dsc-migrate-note' }, t('apiToWeb.note')),
+          ),
+          h(
+            'div',
+            { className: 'dsh-dsc-footer-actions' },
+            h('span', { className: 'dsh-dsc-spacer' }),
+            h('button', { type: 'button', className: 'dsh-dsc-button', onClick: onClose }, t('preview.cancel')),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-dsc-button dsh-dsc-primary',
+                disabled: empty,
+                onClick: onConfirm,
+              },
+              t('apiToWeb.confirm'),
+            ),
+          ),
+        ),
+      );
+    }
+
     function ChatPanel({
       back,
       open,
@@ -14971,6 +15316,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       // scope while the dialog is open. Added after existing slots so earlier
       // render-order indices stay stable.
       const [migrate, setMigrate] = React.useState(null);
+      // API → web preview (V3.15): the editable background block that will be
+      // filled into the DeepSeek web composer.
+      const [apiToWeb, setApiToWeb] = React.useState(null);
       const dockDragRef = React.useRef(null);
       const hostRef = React.useRef(null);
       const panelRootRef = React.useRef(null);
@@ -16614,6 +16962,174 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         });
       }, [migrate, showToast, t, updateSetting]);
 
+      /**
+       * Open the regular handoff preview for an API conversation. The rows are
+       * already local, so this skips the guest capture and reuses the existing
+       * lint/preview/insert/undo path unchanged.
+       * @param source - `{ title, sourceUrl, messages }` from the API panel.
+       */
+      const openApiHandoff = React.useCallback(
+        (source) => {
+          if (busy) return;
+          if (
+            source === null ||
+            typeof source !== 'object' ||
+            !Array.isArray(source.messages) ||
+            source.messages.length === 0
+          ) {
+            showToast(handoffErrorText('no-messages'));
+            return;
+          }
+          if (preview !== null) return;
+          const targets = typeof listTargets === 'function' ? listTargets() : [];
+          let current;
+          try {
+            current = delivery !== null && delivery !== undefined ? delivery.currentSessionId() : undefined;
+          } catch (error) {
+            current = undefined;
+          }
+          const targetSessionId = targets.length > 0 ? targets[0].id : current;
+          const defaults = settingsRef.current;
+          const insertion =
+            current !== undefined && current !== null && current !== ''
+              ? captureComposerInsertion(lastCaretRef.current, current)
+              : null;
+          setPreview({
+            mode: 'all',
+            truncated: false,
+            messages: source.messages.map((message, index) => ({
+              id: index,
+              key: typeof message.id === 'string' ? message.id : '',
+              role: message.role === 'assistant' ? 'assistant' : 'user',
+              text: typeof message.text === 'string' ? message.text : '',
+              selected: true,
+            })),
+            capture: null,
+            targets,
+            targetSessionId: targetSessionId === undefined || targetSessionId === null ? '' : targetSessionId,
+            format: defaults.defaultFormat,
+            template: 'none',
+            safety: defaults.safety,
+            showText: false,
+            returnToHarness: defaults.returnToHarness,
+            autoSend: defaults.autoSend,
+            insertPosition: 'end',
+            insertion,
+            sourceUrl: typeof source.sourceUrl === 'string' ? source.sourceUrl : '',
+            sourceTitle: typeof source.title === 'string' ? source.title : '',
+            maskedIds: [],
+            editedText: null,
+            review: null,
+            delta: null,
+            sourceKind: 'api',
+          });
+          track('dsc_handoff_preview', { source: 'api' });
+        },
+        [busy, preview, listTargets, delivery, showToast, handoffErrorText],
+      );
+
+      /**
+       * Open the API → web preview. The web client cannot import a native
+       * history, so the dialog shows the background block that will be filled.
+       * @param source - `{ title, sourceUrl, messages }` from the API panel.
+       */
+      const openApiToWeb = React.useCallback(
+        (source) => {
+          if (busy) return;
+          if (
+            source === null ||
+            typeof source !== 'object' ||
+            !Array.isArray(source.messages) ||
+            source.messages.length === 0
+          ) {
+            showToast(t('apiToWeb.empty'));
+            return;
+          }
+          const title = typeof source.title === 'string' ? source.title : '';
+          const scope = 'all';
+          const text = formatApiWebContext(source.messages, scope, title, t);
+          if (text.trim() === '') {
+            showToast(t('apiToWeb.empty'));
+            return;
+          }
+          setApiToWeb({
+            title,
+            sourceUrl: typeof source.sourceUrl === 'string' ? source.sourceUrl : '',
+            messages: source.messages,
+            scope,
+            text,
+          });
+          track('dsc_to_web_open', { messages: source.messages.length });
+        },
+        [busy, showToast, t],
+      );
+
+      const changeApiToWebScope = React.useCallback(
+        (scope) => {
+          setApiToWeb((current) => {
+            if (current === null) return current;
+            return {
+              ...current,
+              scope,
+              text: formatApiWebContext(current.messages, scope, current.title, t),
+            };
+          });
+        },
+        [t],
+      );
+
+      const maskApiToWeb = React.useCallback(() => {
+        const current = apiToWeb;
+        if (current === null) return;
+        const findings = lintHandoff(current.text);
+        if (findings.length === 0) return;
+        const ids = new Set(findings.map((finding) => finding.id));
+        setApiToWeb({ ...current, text: maskHandoffText(current.text, findings, ids) });
+        showToast(t('apiToWeb.masked'));
+      }, [apiToWeb, showToast, t]);
+
+      /**
+       * Switch back to the web surface and fill the composer. The fill refuses
+       * to overwrite an existing draft; the text never leaves this machine
+       * except through the user's own send in the web page.
+       */
+      const fillApiToWeb = React.useCallback(async () => {
+        const current = apiToWeb;
+        if (current === null) return;
+        const view = viewRef.current;
+        if (phase !== 'ready' || view === null || typeof view.executeJavaScript !== 'function') {
+          showToast(t('apiToWeb.failed'));
+          return;
+        }
+        if (authState === 'out') {
+          showToast(t('review.signIn'));
+          return;
+        }
+        const text = current.text;
+        if (text.trim() === '') {
+          showToast(t('apiToWeb.empty'));
+          return;
+        }
+        try {
+          const source = '(' + fillComposerInGuest.toString() + ')(' + JSON.stringify(text) + ', false)';
+          const result = await view.executeJavaScript(source, true);
+          if (result !== null && result !== undefined && result.ok === true) {
+            updateSetting('chatSource', 'web');
+            setApiToWeb(null);
+            showToast(t('apiToWeb.filled'));
+            track('dsc_to_web_ok', { chars: text.length });
+            return;
+          }
+          if (result !== null && result !== undefined && result.reason === 'not-empty') {
+            showToast(t('apiToWeb.notEmpty'));
+            return;
+          }
+        } catch (error) {
+          console.warn('DeepSeek chat: API to web fill failed', error);
+        }
+        showToast(t('apiToWeb.failed'));
+      }, [apiToWeb, phase, authState, showToast, t, updateSetting]);
+
       const continueCapture = React.useCallback(async () => {
         if (busy || preview === null || preview.capture === null || preview.capture === undefined) return;
         if (preview.capture.done === true) return;
@@ -16753,6 +17269,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             setMigrate(null);
             return;
           }
+          if (apiToWeb !== null) {
+            setApiToWeb(null);
+            return;
+          }
           if (reloadConfirm) {
             setReloadConfirm(false);
             return;
@@ -16821,6 +17341,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         menuOpen,
         preview,
         migrate,
+        apiToWeb,
         reloadConfirm,
         onboarding,
         dismissOnboarding,
@@ -18171,6 +18692,18 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                       ),
                     ),
                     h('p', { className: 'dsh-dsc-text' }, t('preview.targetHint')),
+                    preview !== null && preview.sourceKind === 'api'
+                      ? h(
+                          'p',
+                          { className: 'dsh-dsc-text' },
+                          t('preview.fromApi', {
+                            title:
+                              preview.sourceTitle === undefined || preview.sourceTitle === ''
+                                ? t('api.untitled')
+                                : preview.sourceTitle,
+                          }),
+                        )
+                      : null,
                     h(
                       'div',
                       { className: 'dsh-dsc-preview-line' },
@@ -18592,6 +19125,29 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 onScope: (scope) => setMigrate((current) => (current === null ? current : { ...current, scope })),
                 onClose: () => setMigrate(null),
                 onConfirm: commitMigration,
+              });
+            })();
+      const apiToWebNode =
+        apiToWeb === null
+          ? null
+          : (() => {
+              const plan = apiTransferPlan(apiToWeb.messages, apiToWeb.scope);
+              // Lint is synchronous; skip very large drafts so typing stays responsive.
+              const findings = apiToWeb.text.length <= 80000 ? lintHandoff(apiToWeb.text) : [];
+              return h(ApiToWebDialog, {
+                t,
+                plan,
+                text: apiToWeb.text,
+                findings,
+                sourceTitle: apiToWeb.title,
+                sourceUrl: apiToWeb.sourceUrl,
+                scope: apiToWeb.scope,
+                onScope: changeApiToWebScope,
+                onText: (value) =>
+                  setApiToWeb((current) => (current === null ? current : { ...current, text: value })),
+                onMask: maskApiToWeb,
+                onClose: () => setApiToWeb(null),
+                onConfirm: fillApiToWeb,
               });
             })();
       const reloadNode = reloadConfirm
@@ -20105,7 +20661,18 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               className: 'dsh-dsc-host',
               style: apiMode ? { display: 'none' } : undefined,
             }),
-            apiMode ? h(ApiChat, { t, settings, updateSetting, keyRevision: apiKeyRevision, providers: apiProviders, providersReady: apiProvidersReady }) : null,
+            apiMode
+              ? h(ApiChat, {
+                  t,
+                  settings,
+                  updateSetting,
+                  keyRevision: apiKeyRevision,
+                  providers: apiProviders,
+                  providersReady: apiProvidersReady,
+                  onHandoff: openApiHandoff,
+                  onToWeb: openApiToWeb,
+                })
+              : null,
             apiMode ? null : overlay,
           ),
           toast !== null
@@ -20132,6 +20699,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           reloadNode,
           previewNode,
           migrateNode,
+          apiToWebNode,
           apiMode ? null : onboardingNode,
           settingsNode,
           historyNode,
@@ -21118,6 +21686,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         ChatPanel,
         ChatPanelTab,
         MigrationDialog,
+        ApiToWebDialog,
         createHandoffDelivery,
         ApiChat,
         API_MODELS,
@@ -21152,6 +21721,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         saveApiStore,
         createApiSession,
         normalizeApiOrigin,
+        apiHandoffRows,
+        apiTransferPlan,
+        formatApiWebContext,
         apiMigrationPairs,
         selectApiMigrationMessages,
         fitApiMigrationMessages,

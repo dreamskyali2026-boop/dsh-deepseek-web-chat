@@ -1,10 +1,10 @@
 {
   "name": "@local/dsh-deepseek-web-chat",
-  "version": "3.14.0",
+  "version": "3.15.0",
   "private": false,
   "type": "module",
   "author": "Dream",
-  "description": "A dedicated DeepSeek Web Chat window for the DeepSeek Harness desktop app, with structured, deduplicated and reversible handoffs into the Harness composer, web-to-API conversation migration, plus image attachments and local chat search in the API chat mode.",
+  "description": "A dedicated DeepSeek Web Chat window for the DeepSeek Harness desktop app, with structured, deduplicated and reversible handoffs into the Harness composer, bidirectional web/API conversation transfer with API-to-Harness handoff, plus image attachments and local chat search in the API chat mode.",
   "repository": {
     "type": "git",
     "url": "https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat.git"

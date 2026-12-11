@@ -153,6 +153,10 @@ const {
   ChatPanel,
   ChatPanelTab,
   MigrationDialog,
+  ApiToWebDialog,
+  apiHandoffRows,
+  apiTransferPlan,
+  formatApiWebContext,
   createHandoffDelivery,
   buildReverseContext,
   fillComposerWithRetry,
@@ -4995,6 +4999,14 @@ test('web migration pairs keep complete question/answer turns only', () => {
     { role: 'user', text: '第二问' },
     { role: 'assistant', text: '第二答' },
   ]);
+  assert.deepEqual(apiMigrationPairs([
+    { role: 'user', text: '一' },
+    { role: 'user', text: '二' },
+    { role: 'assistant', text: '答' },
+  ])[0], [
+    { role: 'user', text: '一\n\n二' },
+    { role: 'assistant', text: '答' },
+  ]);
 });
 
 test('web migration scopes cap at the recent turns and the whole pair set', () => {
@@ -5125,6 +5137,179 @@ test('migration dialog renders scope chips, stats and the preflight warnings', (
   assert.match(flat, /migrate\.keyMissing/);
   assert.match(flat, /DeepSeek 官方 · deepseek-flash/);
   assert.match(flat, /migrate\.confirm/);
+});
+
+test('api handoff rows keep text, skip thinking and note image-only turns', () => {
+  const rows = apiHandoffRows([
+    { role: 'user', text: ' 问题 ' },
+    {
+      role: 'assistant',
+      status: 'done',
+      blocks: [
+        { type: 'thinking', thinking: '想' },
+        { type: 'text', text: ' 回答 ' },
+      ],
+    },
+    { role: 'user', text: '', attachments: [{ name: 'a.png' }] },
+    { role: 'assistant', status: 'done', blocks: [{ type: 'thinking', thinking: '只思考' }] },
+  ]);
+  assert.deepEqual(rows, [
+    { role: 'user', text: '问题' },
+    { role: 'assistant', text: '回答' },
+    { role: 'user', text: '[image: a.png]' },
+  ]);
+});
+
+test('api transfer plan reuses scope selection and newest-first trimming', () => {
+  const messages = [];
+  for (let index = 0; index < 8; index += 1) {
+    messages.push({ role: 'user', text: 'q' + index }, { role: 'assistant', text: 'a' + index });
+  }
+  const recent = apiTransferPlan(messages, 'recent');
+  assert.equal(recent.count, 12);
+  assert.equal(recent.turns, 6);
+  assert.equal(recent.messages[0].text, 'q2');
+  const conclusion = apiTransferPlan(messages, 'conclusion');
+  assert.equal(conclusion.count, 2);
+  assert.equal(conclusion.messages[0].text, 'q7');
+  const big = [];
+  for (let index = 0; index < 120; index += 1) {
+    big.push({ role: 'user', text: 'x' + index }, { role: 'assistant', text: 'y' + index });
+  }
+  const fitted = apiTransferPlan(big, 'all');
+  assert.equal(fitted.count, 200);
+  assert.equal(fitted.turns, 100);
+  assert.equal(fitted.dropped, 40);
+});
+
+test('api to web context labels the source and respects the chosen scope', () => {
+  const rows = [
+    { role: 'user', text: '第一问' },
+    { role: 'assistant', text: '第一答' },
+    { role: 'user', text: '第二问' },
+    { role: 'assistant', text: '第二答' },
+  ];
+  const all = formatApiWebContext(rows, 'all', '讨论', t);
+  assert.match(all, /apiToWeb\.heading\(title=讨论\)/);
+  assert.match(all, /### apiToWeb\.role\.user/);
+  assert.match(all, /### apiToWeb\.role\.assistant/);
+  assert.match(all, /第一问/);
+  assert.match(all, /第二答/);
+  assert.match(all, /apiToWeb\.footnote/);
+  const last = formatApiWebContext(rows, 'conclusion', '讨论', t);
+  assert.equal(last.includes('第一问'), false);
+  assert.match(last, /第二问/);
+  assert.equal(formatApiWebContext([], 'all', 'x', t), '');
+});
+
+test('api to web dialog renders the editable context and mask affordance', () => {
+  const rows = [
+    { role: 'user', text: '我的 Key 是 sk-1234567890abcdef1234567890abcdef' },
+    { role: 'assistant', text: '收到' },
+  ];
+  const plan = apiTransferPlan(rows, 'all');
+  const text = formatApiWebContext(rows, 'all', '来源', t);
+  const findings = lintHandoff(text);
+  assert.ok(findings.length > 0);
+  const node = ApiToWebDialog({
+    t,
+    plan,
+    text,
+    findings,
+    sourceTitle: '来源',
+    sourceUrl: 'https://chat.deepseek.com/a/chat/s/1',
+    scope: 'all',
+    onScope() {},
+    onText() {},
+    onMask() {},
+    onClose() {},
+    onConfirm() {},
+  });
+  const flat = JSON.stringify(node);
+  assert.match(flat, /apiToWeb\.title/);
+  assert.match(flat, /apiToWeb\.stats\(/);
+  assert.match(flat, /apiToWeb\.lint\(count=/);
+  assert.match(flat, /apiToWeb\.mask/);
+  assert.match(flat, /dsh-dsc-to-web-text/);
+  assert.match(flat, /sk-1234567890abcdef1234567890abcdef/);
+  assert.match(flat, /apiToWeb\.confirm/);
+});
+
+test('ApiChat top bar offers handoff to Harness and the web composer', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  const session = createApiSession('deepseek-flash');
+  session.title = 'API 讨论';
+  session.messages = [
+    { id: 'u1', role: 'user', text: '问题', createdAt: 1 },
+    { id: 'a1', role: 'assistant', status: 'done', blocks: [{ type: 'text', text: '回答' }], createdAt: 2 },
+  ];
+  saveApiStore({ version: 1, activeId: session.id, sessions: [session] });
+  let stateIndex = 0;
+  const states = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  const calls = { handoff: 0, toWeb: 0, source: null };
+  try {
+    const panel = ApiChat({
+      t,
+      settings: normalizeSettings({ chatSource: 'api' }),
+      updateSetting() {},
+      keyRevision: 0,
+      providers: [],
+      providersReady: true,
+      onHandoff(source) {
+        calls.handoff += 1;
+        calls.source = source;
+      },
+      onToWeb() {
+        calls.toWeb += 1;
+      },
+    });
+    const buttons = [];
+    const walk = (node) => {
+      if (node === null || typeof node !== 'object') return;
+      if (Array.isArray(node)) {
+        node.forEach(walk);
+        return;
+      }
+      if (node.type === 'button') buttons.push(node);
+      walk(node.props === undefined ? undefined : node.props.children);
+    };
+    walk(panel);
+    const handoff = buttons.find((button) => button.props['aria-label'] === 'api.handoff');
+    const toWeb = buttons.find((button) => button.props['aria-label'] === 'api.toWeb');
+    assert.ok(handoff !== undefined && toWeb !== undefined);
+    handoff.props.onClick();
+    toWeb.props.onClick();
+    assert.equal(calls.handoff, 1);
+    assert.equal(calls.toWeb, 1);
+    assert.equal(calls.source.messages.length, 2);
+    assert.equal(calls.source.messages[1].text, '回答');
+  } finally {
+    globalThis.window = previousWindow;
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  }
 });
 
 /* -------------------------- welcome greeting clock -------------------------- */

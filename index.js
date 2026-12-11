@@ -33,7 +33,7 @@ const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
 const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.14.0';
+const HOST_VERSION = '3.15.0';
 /** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
 const TITLE_TIMEOUT_MS = 40000;
 /** Longest title accepted from the model. */
