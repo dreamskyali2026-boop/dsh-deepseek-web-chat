@@ -154,9 +154,12 @@ const {
   ChatPanelTab,
   MigrationDialog,
   ApiToWebDialog,
+  ApiHandoffMenu,
   apiHandoffRows,
+  apiHandoffSource,
   apiTransferPlan,
   formatApiWebContext,
+  API_HANDOFF_MODES,
   createHandoffDelivery,
   buildReverseContext,
   fillComposerWithRetry,
@@ -5160,6 +5163,34 @@ test('api handoff rows keep text, skip thinking and note image-only turns', () =
   ]);
 });
 
+test('api handoff source mirrors the web scopes', () => {
+  const session = {
+    title: '讨论',
+    origin: { kind: 'web', url: 'https://chat.deepseek.com/a/chat/s/1' },
+    messages: [
+      { role: 'user', text: 'q1' },
+      { role: 'assistant', status: 'done', blocks: [{ type: 'text', text: 'a1' }] },
+      { role: 'user', text: 'q2' },
+      { role: 'assistant', status: 'done', blocks: [{ type: 'text', text: 'a2' }] },
+    ],
+  };
+  assert.deepEqual(API_HANDOFF_MODES, ['all', 'last', 'round', 'selection']);
+  const all = apiHandoffSource(session, 'all', '');
+  assert.equal(all.messages.length, 4);
+  assert.equal(all.title, '讨论');
+  assert.equal(all.sourceUrl, 'https://chat.deepseek.com/a/chat/s/1');
+  assert.deepEqual(apiHandoffSource(session, 'last', '').messages, [{ role: 'assistant', text: 'a2' }]);
+  assert.deepEqual(apiHandoffSource(session, 'round', '').messages, [
+    { role: 'user', text: 'q2' },
+    { role: 'assistant', text: 'a2' },
+  ]);
+  const selection = apiHandoffSource(session, 'selection', '  选中这段话  ');
+  assert.deepEqual(selection.messages, [{ role: 'selection', text: '选中这段话' }]);
+  assert.equal(selection.mode, 'selection');
+  assert.deepEqual(apiHandoffSource(session, 'selection', '   ').messages, []);
+  assert.deepEqual(apiHandoffSource(null, 'bogus', '').messages, []);
+});
+
 test('api transfer plan reuses scope selection and newest-first trimming', () => {
   const messages = [];
   for (let index = 0; index < 8; index += 1) {
@@ -5235,6 +5266,26 @@ test('api to web dialog renders the editable context and mask affordance', () =>
   assert.match(flat, /apiToWeb\.confirm/);
 });
 
+test('api handoff menu matches the web scopes and secondary actions', () => {
+  const node = ApiHandoffMenu({
+    t,
+    position: { left: 10, top: 20, width: 220, maxHeight: 300 },
+    defaultMode: 'round',
+    onMode() {},
+    onHistory() {},
+    onToWeb() {},
+  });
+  const flat = JSON.stringify(node);
+  assert.match(flat, /dsh-dsc-menu/);
+  assert.match(flat, /handoff\.menu\.all/);
+  assert.match(flat, /handoff\.menu\.last/);
+  assert.match(flat, /handoff\.menu\.round/);
+  assert.match(flat, /handoff\.menu\.selection/);
+  assert.match(flat, /menu\.history/);
+  assert.match(flat, /api\.toWeb/);
+  assert.match(flat, /"aria-checked":true/);
+});
+
 test('ApiChat top bar offers handoff to Harness and the web composer', () => {
   const previousWindow = globalThis.window;
   globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
@@ -5297,13 +5348,12 @@ test('ApiChat top bar offers handoff to Harness and the web composer', () => {
       walk(node.props === undefined ? undefined : node.props.children);
     };
     walk(panel);
-    const handoff = buttons.find((button) => button.props['aria-label'] === 'api.handoff');
-    const toWeb = buttons.find((button) => button.props['aria-label'] === 'api.toWeb');
-    assert.ok(handoff !== undefined && toWeb !== undefined);
+    const handoff = buttons.find((button) => button.props['aria-label'] === 'handoff.title');
+    const caret = buttons.find((button) => button.props['aria-label'] === 'handoff.menu.all');
+    assert.ok(handoff !== undefined && caret !== undefined);
+    assert.equal(caret.props['aria-expanded'], false);
     handoff.props.onClick();
-    toWeb.props.onClick();
     assert.equal(calls.handoff, 1);
-    assert.equal(calls.toWeb, 1);
     assert.equal(calls.source.messages.length, 2);
     assert.equal(calls.source.messages[1].text, '回答');
   } finally {

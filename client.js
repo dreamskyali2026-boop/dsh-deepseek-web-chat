@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.15.0';
+    const PLUGIN_VERSION = '3.15.1';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -134,6 +134,8 @@ window.__ModuleLoader__.load({
     // conversation when the web quota runs out. Only complete question/answer
     // pairs travel, because the API history builder sends paired turns.
     const API_MIGRATE_SCOPES = Object.freeze(['all', 'recent', 'conclusion']);
+    /** Handoff scopes the API panel offers, matching the web menu minus delta. */
+    const API_HANDOFF_MODES = Object.freeze(['all', 'last', 'round', 'selection']);
     /** "Recent" keeps the last six question/answer pairs. */
     const API_MIGRATE_RECENT_TURNS = 6;
     /** Conservative context estimate used only to warn before a migration. */
@@ -8163,6 +8165,46 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /**
+     * Build the handoff payload for one API scope. This mirrors the web menu:
+     * all rows, the last assistant reply, the last question/answer pair, or the
+     * text selected inside the API panel.
+     * @param session - API session, or null.
+     * @param mode - 'all' | 'last' | 'round' | 'selection'.
+     * @param selectedText - text selected in the API panel.
+     * @returns `{ title, sourceUrl, mode, messages }`; messages may be empty.
+     */
+    function apiHandoffSource(session, mode, selectedText) {
+      const row = session !== null && typeof session === 'object' ? session : {};
+      const title = typeof row.title === 'string' ? row.title : '';
+      const sourceUrl =
+        row.origin !== null && row.origin !== undefined && typeof row.origin.url === 'string' ? row.origin.url : '';
+      const name = API_HANDOFF_MODES.includes(mode) ? mode : 'all';
+      const build = (messages) => ({ title, sourceUrl, mode: name, messages });
+      const rows = apiHandoffRows(row.messages);
+      if (name === 'selection') {
+        const text = typeof selectedText === 'string' ? selectedText.trim().slice(0, HANDOFF_LIMIT) : '';
+        return build(text === '' ? [] : [{ role: 'selection', text }]);
+      }
+      if (name === 'last') {
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+          if (rows[index].role === 'assistant') return build([rows[index]]);
+        }
+        return build([]);
+      }
+      if (name === 'round') {
+        for (let index = rows.length - 1; index >= 0; index -= 1) {
+          if (rows[index].role !== 'assistant') continue;
+          for (let back = index - 1; back >= 0; back -= 1) {
+            if (rows[back].role === 'user') return build([rows[back], rows[index]]);
+          }
+          return build([]);
+        }
+        return build([]);
+      }
+      return build(rows);
+    }
+
+    /**
      * Build the context block the web composer receives. The web client cannot
      * import a native history, so this is deliberately a labelled background
      * pack rather than a fake transcript.
@@ -9537,7 +9579,67 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** One panel-local chat surface backed by the official API. */
-    function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true, onHandoff, onToWeb }) {
+    /**
+     * The API header's 接力 dropdown, using the same classes and layout as the
+     * web panel's handoff menu so both entry points read as one control.
+     * @param props - translator, fixed position, default scope and callbacks.
+     */
+    function ApiHandoffMenu({ t, position, defaultMode, onMode, onHistory, onToWeb }) {
+      return h(
+        'div',
+        {
+          className: 'dsh-dsc-menu',
+          role: 'menu',
+          style: {
+            left: position.left,
+            top: position.top,
+            bottom: position.bottom,
+            width: position.width,
+            maxHeight: position.maxHeight,
+          },
+        },
+        API_HANDOFF_MODES.map((mode) =>
+          h(
+            'button',
+            {
+              key: mode,
+              type: 'button',
+              role: 'menuitemradio',
+              'aria-checked': defaultMode === mode,
+              className: 'dsh-dsc-menu-item',
+              onClick: () => onMode(mode),
+            },
+            h(
+              'span',
+              { className: 'dsh-dsc-menu-check' },
+              defaultMode === mode ? h(CheckGlyph, { size: 13 }) : null,
+            ),
+            h('span', null, t('handoff.menu.' + mode)),
+          ),
+        ),
+        h('div', { className: 'dsh-dsc-menu-sep' }),
+        h(
+          'button',
+          { type: 'button', role: 'menuitem', className: 'dsh-dsc-menu-item', onClick: onHistory },
+          h('span', { className: 'dsh-dsc-menu-check' }, h(HistoryGlyph, { size: 13 })),
+          h('span', null, t('menu.history')),
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            role: 'menuitem',
+            className: 'dsh-dsc-menu-item',
+            title: t('api.toWebHint'),
+            onClick: onToWeb,
+          },
+          h('span', { className: 'dsh-dsc-menu-check' }, h(MigrateGlyph, { size: 13 })),
+          h('span', null, t('api.toWeb')),
+        ),
+      );
+    }
+
+    function ApiChat({ t, settings, updateSetting, keyRevision = 0, providers = [], providersReady = true, onHandoff, onToWeb, onHistory }) {
       const [store, setStore] = React.useState(() => loadApiStore());
       const storeRef = React.useRef(store);
       const [draft, setDraft] = React.useState('');
@@ -9586,6 +9688,64 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const searchListRef = React.useRef(null);
       const searchButtonRef = React.useRef(null);
       const searchCloseRef = React.useRef(null);
+      // Handoff menu (V3.15): the API header mirrors the web 接力 split button.
+      const [handoffMenu, setHandoffMenu] = React.useState(null);
+      const handoffRef = React.useRef(null);
+      const handoffSelectionRef = React.useRef('');
+
+      // Remember the last non-empty selection made inside the API transcript so
+      // clicking the menu (which clears the live selection) can still hand it off.
+      React.useEffect(() => {
+        if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+        const onSelectionChange = () => {
+          const root = shellRef.current;
+          if (root === null) return;
+          let text = '';
+          try {
+            const selection = typeof window !== 'undefined' && typeof window.getSelection === 'function'
+              ? window.getSelection()
+              : null;
+            if (selection !== null && selection.rangeCount > 0 && root.contains(selection.anchorNode)) {
+              text = String(selection.toString());
+            }
+          } catch (error) {
+            text = '';
+          }
+          if (text.trim() !== '') handoffSelectionRef.current = text;
+        };
+        document.addEventListener('selectionchange', onSelectionChange);
+        return () => document.removeEventListener('selectionchange', onSelectionChange);
+      }, []);
+
+      React.useEffect(() => {
+        handoffSelectionRef.current = '';
+        setHandoffMenu(null);
+      }, [store.activeId]);
+
+      React.useEffect(() => {
+        if (busy) setHandoffMenu(null);
+      }, [busy]);
+
+      React.useEffect(() => {
+        if (handoffMenu === null) return undefined;
+        const onPointerDown = (event) => {
+          const root = handoffRef.current;
+          if (root !== null && root.contains(event.target)) return;
+          setHandoffMenu(null);
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setHandoffMenu(null);
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        window.addEventListener('keydown', onKeyDown, true);
+        return () => {
+          document.removeEventListener('pointerdown', onPointerDown, true);
+          window.removeEventListener('keydown', onKeyDown, true);
+        };
+      }, [handoffMenu]);
 
       const updateDraftFiles = React.useCallback((updater) => {
         setDraftFiles((previous) => {
@@ -10870,6 +11030,36 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               messages: apiHandoffRows(activeSession.messages),
             };
       const canTransfer = activeSession !== null && messages.length > 0;
+      const preferredHandoffMode = API_HANDOFF_MODES.includes(settings.defaultMode)
+        ? settings.defaultMode
+        : 'all';
+      const runApiHandoff = (mode) => {
+        setHandoffMenu(null);
+        let selected = handoffSelectionRef.current;
+        if (mode === 'selection' && selected.trim() === '') {
+          try {
+            selected =
+              typeof window !== 'undefined' && typeof window.getSelection === 'function' && window.getSelection() !== null
+                ? String(window.getSelection())
+                : '';
+          } catch (error) {
+            selected = '';
+          }
+        }
+        const source = apiHandoffSource(activeSession, mode, selected);
+        if (source !== null && typeof onHandoff === 'function') onHandoff(source);
+      };
+      const toggleHandoffMenu = () => {
+        if (handoffMenu !== null) {
+          setHandoffMenu(null);
+          return;
+        }
+        const anchor = handoffRef.current === null ? null : handoffRef.current.getBoundingClientRect();
+        if (anchor === null) return;
+        const panel = shellRef.current === null ? null : shellRef.current.getBoundingClientRect();
+        setHandoffMenu(menuLayout(anchor, panel, { width: window.innerWidth, height: window.innerHeight }));
+      };
+
 
       /**
        * Close the dialog and hand the keyboard position back to the button that
@@ -11131,34 +11321,51 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                     'div',
                     { className: 'dsh-dsc-api-top-actions' },
                     h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dsh-dsc-api-iconbtn is-tertiary',
-                        title: t('api.handoffHint'),
-                        'aria-label': t('api.handoff'),
-                        disabled: busy || canTransfer !== true,
-                        onClick: () => {
-                          const source = transferSource();
-                          if (source !== null && typeof onHandoff === 'function') onHandoff(source);
+                      'div',
+                      { className: 'dsh-dsc-handoff', ref: handoffRef },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-dsc-handoff-main',
+                          title: t('handoff.title'),
+                          'aria-label': t('handoff.title'),
+                          disabled: busy || canTransfer !== true,
+                          onClick: () => runApiHandoff(preferredHandoffMode),
                         },
-                      },
-                      h(HandoffGlyph, { size: 17 }),
-                    ),
-                    h(
-                      'button',
-                      {
-                        type: 'button',
-                        className: 'dsh-dsc-api-iconbtn is-tertiary',
-                        title: t('api.toWebHint'),
-                        'aria-label': t('api.toWeb'),
-                        disabled: busy || canTransfer !== true,
-                        onClick: () => {
-                          const source = transferSource();
-                          if (source !== null && typeof onToWeb === 'function') onToWeb(source);
+                        h(HandoffGlyph, { size: 14 }),
+                        h('span', null, t('handoff')),
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-dsc-handoff-caret',
+                          title: t('handoff.menu.' + preferredHandoffMode),
+                          'aria-label': t('handoff.menu.' + preferredHandoffMode),
+                          'aria-expanded': handoffMenu !== null,
+                          disabled: busy || canTransfer !== true,
+                          onClick: toggleHandoffMenu,
                         },
-                      },
-                      h(MigrateGlyph, { size: 17 }),
+                        h(ChevronDownGlyph, { size: 12 }),
+                      ),
+                      handoffMenu !== null
+                        ? h(ApiHandoffMenu, {
+                            t,
+                            position: handoffMenu,
+                            defaultMode: settings.defaultMode,
+                            onMode: runApiHandoff,
+                            onHistory: () => {
+                              setHandoffMenu(null);
+                              if (typeof onHistory === 'function') onHistory();
+                            },
+                            onToWeb: () => {
+                              setHandoffMenu(null);
+                              const source = transferSource();
+                              if (source !== null && typeof onToWeb === 'function') onToWeb(source);
+                            },
+                          })
+                        : null,
                     ),
                   )
                 : null,
@@ -16971,13 +17178,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const openApiHandoff = React.useCallback(
         (source) => {
           if (busy) return;
-          if (
-            source === null ||
-            typeof source !== 'object' ||
-            !Array.isArray(source.messages) ||
-            source.messages.length === 0
-          ) {
+          if (source === null || typeof source !== 'object' || !Array.isArray(source.messages)) {
             showToast(handoffErrorText('no-messages'));
+            return;
+          }
+          const mode = API_HANDOFF_MODES.includes(source.mode) ? source.mode : 'all';
+          if (source.messages.length === 0) {
+            showToast(handoffErrorText(mode === 'selection' ? 'no-selection' : 'no-messages'));
             return;
           }
           if (preview !== null) return;
@@ -16995,12 +17202,17 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               ? captureComposerInsertion(lastCaretRef.current, current)
               : null;
           setPreview({
-            mode: 'all',
+            mode,
             truncated: false,
             messages: source.messages.map((message, index) => ({
               id: index,
               key: typeof message.id === 'string' ? message.id : '',
-              role: message.role === 'assistant' ? 'assistant' : 'user',
+              role:
+                message.role === 'assistant'
+                  ? 'assistant'
+                  : message.role === 'selection'
+                    ? 'selection'
+                    : 'user',
               text: typeof message.text === 'string' ? message.text : '',
               selected: true,
             })),
@@ -20671,6 +20883,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                   providersReady: apiProvidersReady,
                   onHandoff: openApiHandoff,
                   onToWeb: openApiToWeb,
+                  onHistory: openHistory,
                 })
               : null,
             apiMode ? null : overlay,
@@ -21687,6 +21900,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         ChatPanelTab,
         MigrationDialog,
         ApiToWebDialog,
+        ApiHandoffMenu,
         createHandoffDelivery,
         ApiChat,
         API_MODELS,
@@ -21722,6 +21936,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         createApiSession,
         normalizeApiOrigin,
         apiHandoffRows,
+        apiHandoffSource,
         apiTransferPlan,
         formatApiWebContext,
         apiMigrationPairs,
@@ -21730,6 +21945,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiMigrationPlan,
         migrationTitle,
         API_MIGRATE_SCOPES,
+        API_HANDOFF_MODES,
         API_MIGRATE_RECENT_TURNS,
         API_MIGRATE_CONTEXT_TOKENS,
         apiErrorFromResponse,
