@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.15.1';
+    const PLUGIN_VERSION = '3.16.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -2606,6 +2606,17 @@ window.__ModuleLoader__.load({
       'api.toWebHint': '把这段讨论作为背景填进 DeepSeek 网页输入框',
       'api.delete': '删除对话',
       'api.confirmDelete': '删除这个对话？',
+      'api.multiSelect': '多选删除',
+      'api.selectHistories': '对话记录',
+      'api.selectHint': '选择要删除的对话',
+      'api.selectSearchDisabled': '先取消多选，再搜索聊天',
+      'api.selectBusy': '正在生成回复，暂时不能多选删除',
+      'api.selectedCount': '已选 {count} 个',
+      'api.selectAll': '全选',
+      'api.deselectAll': '取消全选',
+      'api.cancelSelect': '取消',
+      'api.deleteSelected': '删除 {count} 个对话',
+      'api.confirmDeleteSelected': '删除已选的 {count} 个对话？此操作无法撤销。',
       'api.costNotice': 'API 模式按 token 计费。',
       'api.error.keyMissing': '未找到 DeepSeek API Key，请先在 设置 → 模型 中配置。',
       'api.error.unauthorized': 'API Key 无效或未配置。',
@@ -3342,6 +3353,17 @@ window.__ModuleLoader__.load({
       'api.toWebHint': 'Fill this discussion into the DeepSeek web composer as background',
       'api.delete': 'Delete chat',
       'api.confirmDelete': 'Delete this chat?',
+      'api.multiSelect': 'Select to delete',
+      'api.selectHistories': 'Chat history',
+      'api.selectHint': 'Choose chats to delete',
+      'api.selectSearchDisabled': 'Cancel selection to search chats',
+      'api.selectBusy': 'Wait for the reply to finish before selecting chats',
+      'api.selectedCount': '{count} selected',
+      'api.selectAll': 'Select all',
+      'api.deselectAll': 'Clear all',
+      'api.cancelSelect': 'Cancel',
+      'api.deleteSelected': 'Delete selected ({count})',
+      'api.confirmDeleteSelected': 'Delete the selected chat history ({count})? This cannot be undone.',
       'api.costNotice': 'API mode bills per token.',
       'api.error.keyMissing': 'No DeepSeek API key found. Configure it in Settings → Models.',
       'api.error.unauthorized': 'The API key is invalid or missing.',
@@ -5579,6 +5601,97 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   background: var(--dsw-specific-sidebar-fill);
   user-select: none;
 }
+/* Batch selection (V3.16): list heading, checkbox mode and destructive bar. */
+.dsh-dsc-api-listhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 26px;
+  margin-top: 4px;
+  padding: 0 2px 0 10px;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.dsh-dsc-api-listhead-label {
+  font-weight: 500;
+}
+.dsh-dsc-api-listhead + .dsh-dsc-api-side-list {
+  margin-top: 2px;
+}
+.dsh-dsc-api-side-list.is-selecting {
+  margin-top: 8px;
+}
+.dsh-dsc-api-selectentry {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 7px 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.dsh-dsc-api-selectentry:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-selectentry:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dsh-dsc-api-selectbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--dsw-alias-button-ghost-active-border);
+  border-radius: 100px;
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dsh-dsc-api-selectcount {
+  color: var(--dsw-alias-brand-text);
+  font-weight: 600;
+}
+.dsh-dsc-api-selectall {
+  flex: none;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-brand-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.dsh-dsc-api-selectall:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-selectentry:focus-visible,
+.dsh-dsc-api-selectall:focus-visible,
+.dsh-dsc-api-batchcancel:focus-visible,
+.dsh-dsc-api-batchdelete:focus-visible,
+.dsh-dsc-api-item:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
 .dsh-dsc-api-item {
   position: relative;
   display: flex;
@@ -5599,6 +5712,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-item:not(.is-active):hover {
   background: var(--dsw-specific-sidebar-nav-item-hover);
 }
+.dsh-dsc-api-item.is-selected {
+  background: var(--dsw-alias-button-ghost-active-fill);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-item.is-selected:hover {
+  background: var(--dsw-alias-button-ghost-active-hover);
+}
 .dsh-dsc-api-item-title {
   flex: 1;
   min-width: 0;
@@ -5606,6 +5726,24 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   line-height: 18px;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.dsh-dsc-api-selectbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin-right: 8px;
+  border: 1.5px solid var(--dsw-alias-label-tertiary);
+  border-radius: 5px;
+  color: #fff;
+  background: transparent;
+}
+.dsh-dsc-api-selectbox.is-checked {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-brand-primary);
 }
 .dsh-dsc-api-item-del {
   display: none;
@@ -5637,6 +5775,51 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   display: flex;
   flex-shrink: 0;
   height: 64px;
+}
+.dsh-dsc-api-batch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  margin-block: auto;
+}
+.dsh-dsc-api-batchcancel,
+.dsh-dsc-api-batchdelete {
+  box-sizing: border-box;
+  height: 34px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.dsh-dsc-api-batchcancel {
+  flex: none;
+  padding: 0 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-batchcancel:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-batchdelete {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  border: 1px solid #c62f2f;
+  background: #c62f2f;
+  color: #fff;
+  font-weight: 500;
+}
+.dsh-dsc-api-batchdelete:hover:not(:disabled) {
+  background: #ad2828;
+  border-color: #ad2828;
+}
+.dsh-dsc-api-batchdelete:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .dsh-dsc-api-provider {
   display: flex;
@@ -7170,7 +7353,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   background: rgba(228, 237, 253, 0.85);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
+.dsh-dsc-api.is-glass .dsh-dsc-api-item.is-selected {
+  background: rgba(228, 237, 253, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
 .dsh-dsc-api.is-dark.is-glass .dsh-dsc-api-item.is-active {
+  background: rgba(53, 54, 56, 0.85);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.dsh-dsc-api.is-dark.is-glass .dsh-dsc-api-item.is-selected {
   background: rgba(53, 54, 56, 0.85);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
@@ -7180,6 +7371,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api.is-glass .dsh-dsc-api-pill,
 .dsh-dsc-api.is-glass .dsh-dsc-api-new,
 .dsh-dsc-api.is-glass .dsh-dsc-api-iconbtn,
+.dsh-dsc-api.is-glass .dsh-dsc-api-selectentry,
+.dsh-dsc-api.is-glass .dsh-dsc-api-selectall,
+.dsh-dsc-api.is-glass .dsh-dsc-api-batchcancel,
+.dsh-dsc-api.is-glass .dsh-dsc-api-batchdelete,
 .dsh-dsc-api.is-glass .dsh-dsc-api-action {
   transition:
     transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
@@ -7190,6 +7385,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api.is-glass .dsh-dsc-api-pill:active,
 .dsh-dsc-api.is-glass .dsh-dsc-api-new:active,
 .dsh-dsc-api.is-glass .dsh-dsc-api-iconbtn:active,
+.dsh-dsc-api.is-glass .dsh-dsc-api-selectentry:active:not(:disabled),
+.dsh-dsc-api.is-glass .dsh-dsc-api-selectall:active,
+.dsh-dsc-api.is-glass .dsh-dsc-api-batchcancel:active,
+.dsh-dsc-api.is-glass .dsh-dsc-api-batchdelete:active:not(:disabled),
 .dsh-dsc-api.is-glass .dsh-dsc-api-action:active {
   transform: scale(0.94);
 }
@@ -7952,6 +8151,35 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         })),
       };
       return writeJson(API_STORE_KEY, normalizeApiStore(compact));
+    }
+
+    /** Toggle one id in a batch-selection list; returns normalized, immutable data. */
+    function apiToggleSelectedId(selected, id) {
+      const rows = Array.isArray(selected) ? selected : [];
+      const unique = [];
+      for (const value of rows) {
+        if (typeof value === 'string' && value !== '' && !unique.includes(value)) unique.push(value);
+      }
+      if (typeof id !== 'string' || id === '') return unique;
+      return unique.includes(id) ? unique.filter((value) => value !== id) : unique.concat(id);
+    }
+
+    /**
+     * Remove every selected conversation in one write. Keep the active chat if
+     * it survived; otherwise open the first remaining one (or the welcome page).
+     */
+    function apiRemoveSessions(store, ids) {
+      const current = store !== null && typeof store === 'object' ? store : {};
+      const remove = new Set(Array.isArray(ids) ? ids : []);
+      const sessions = (Array.isArray(current.sessions) ? current.sessions : []).filter(
+        (session) => session !== null && typeof session === 'object' && !remove.has(session.id),
+      );
+      const activeId = sessions.some((session) => session.id === current.activeId)
+        ? current.activeId
+        : sessions.length > 0
+          ? sessions[0].id
+          : null;
+      return { ...current, version: 1, activeId, sessions };
     }
 
     function createApiSession(model) {
@@ -9692,6 +9920,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const [handoffMenu, setHandoffMenu] = React.useState(null);
       const handoffRef = React.useRef(null);
       const handoffSelectionRef = React.useRef('');
+      // Batch chat deletion (V3.16): selection mode and the checked session ids.
+      // Appended after the older state hooks so existing index-based tests stay valid.
+      const [selectMode, setSelectMode] = React.useState(false);
+      const [selectedIds, setSelectedIds] = React.useState([]);
 
       // Remember the last non-empty selection made inside the API transcript so
       // clicking the menu (which clears the live selection) can still hand it off.
@@ -9725,6 +9957,28 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       React.useEffect(() => {
         if (busy) setHandoffMenu(null);
       }, [busy]);
+
+      // A streaming reply cannot be deleted or switched away from; leave batch
+      // selection as soon as something starts and never leave a stale count.
+      React.useEffect(() => {
+        if (busy !== true) return;
+        setSelectMode(false);
+        setSelectedIds([]);
+      }, [busy]);
+
+      // Esc cancels only the selection mode before the panel-wide Esc handler runs.
+      React.useEffect(() => {
+        if (selectMode !== true || typeof document === 'undefined') return undefined;
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          setSelectMode(false);
+          setSelectedIds([]);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+      }, [selectMode]);
 
       React.useEffect(() => {
         if (handoffMenu === null) return undefined;
@@ -9763,6 +10017,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       );
 
       const activeSession = store.sessions.find((session) => session.id === store.activeId) || null;
+      const selectedIdSet = new Set(selectedIds);
+      const selectedSessionIds = store.sessions
+        .filter((session) => selectedIdSet.has(session.id))
+        .map((session) => session.id);
+      const allSessionsSelected = store.sessions.length > 0 && selectedSessionIds.length === store.sessions.length;
       const currentProvider = apiProviderById(providers, settings.apiProviderId);
       const providerPending = settings.apiProviderId !== 'official' && currentProvider === null && providersReady !== true;
       const providerUnknown = settings.apiProviderId !== 'official' && currentProvider === null && providersReady === true;
@@ -10920,9 +11179,45 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           return;
         }
         const current = storeRef.current;
-        const sessions = current.sessions.filter((session) => session.id !== id);
-        persist({ version: 1, activeId: sessions.length > 0 ? sessions[0].id : null, sessions });
+        persist(apiRemoveSessions(current, [id]));
         setError(null);
+      };
+
+      const enterSelectMode = () => {
+        if (busyRef.current || storeRef.current.sessions.length === 0) return;
+        setSearchOpen(false);
+        setHandoffMenu(null);
+        setPickerOpen(false);
+        setSelectedIds([]);
+        setSelectMode(true);
+      };
+
+      const exitSelectMode = () => {
+        setSelectMode(false);
+        setSelectedIds([]);
+      };
+
+      const toggleSelection = (id) => {
+        setSelectedIds((previous) => apiToggleSelectedId(previous, id));
+      };
+
+      const toggleSelectAll = () => {
+        setSelectedIds(allSessionsSelected ? [] : storeRef.current.sessions.map((session) => session.id));
+      };
+
+      const removeSelected = () => {
+        if (busyRef.current) return;
+        const targets = selectedSessionIds;
+        if (targets.length === 0) return;
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function' &&
+            !window.confirm(t('api.confirmDeleteSelected', { count: targets.length }))) {
+          return;
+        }
+        persist(apiRemoveSessions(storeRef.current, targets));
+        setError(null);
+        setSearchTarget('');
+        setSelectMode(false);
+        setSelectedIds([]);
       };
 
       const messages = activeSession === null ? [] : activeSession.messages;
@@ -12012,10 +12307,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                     ref: searchButtonRef,
                     type: 'button',
                     className: 'dsh-dsc-api-iconbtn is-tertiary',
-                    title: t('api.chatSearch'),
                     'aria-label': t('api.chatSearch'),
                     'aria-haspopup': 'dialog',
                     'aria-expanded': searchOpen === true,
+                    disabled: selectMode === true,
+                    title: selectMode === true ? t('api.selectSearchDisabled') : t('api.chatSearch'),
                     onClick: () => {
                       setSearchOpen(true);
                       setSearchIndex(0);
@@ -12036,15 +12332,53 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 ),
               ),
             ),
-            h(
-              'button',
-              { type: 'button', className: 'dsh-dsc-api-new', onClick: newChat },
-              h('span', { className: 'dsh-dsc-api-new-icon' }, h(NewChatGlyph, { size: 16 })),
-              h('span', null, t('api.newChat')),
-            ),
+            selectMode === true
+              ? h(
+                  'div',
+                  { className: 'dsh-dsc-api-selectbar' },
+                  h(
+                    'span',
+                    { className: 'dsh-dsc-api-selectcount', role: 'status', 'aria-live': 'polite' },
+                    t('api.selectedCount', { count: selectedSessionIds.length }),
+                  ),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-dsc-api-selectall',
+                      onClick: toggleSelectAll,
+                    },
+                    allSessionsSelected ? t('api.deselectAll') : t('api.selectAll'),
+                  ),
+                )
+              : h(
+                  'button',
+                  { type: 'button', className: 'dsh-dsc-api-new', onClick: newChat },
+                  h('span', { className: 'dsh-dsc-api-new-icon' }, h(NewChatGlyph, { size: 16 })),
+                  h('span', null, t('api.newChat')),
+                ),
+            groups.length > 0 && selectMode !== true
+              ? h(
+                  'div',
+                  { className: 'dsh-dsc-api-listhead' },
+                  h('span', { className: 'dsh-dsc-api-listhead-label' }, t('api.selectHistories')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'dsh-dsc-api-selectentry',
+                      title: busy === true ? t('api.selectBusy') : t('api.selectHint'),
+                      disabled: busy === true,
+                      onClick: enterSelectMode,
+                    },
+                    h(CheckGlyph, { size: 12 }),
+                    h('span', null, t('api.multiSelect')),
+                  ),
+                )
+              : null,
             h(
               'div',
-              { className: 'dsh-dsc-api-side-list' },
+              { className: 'dsh-dsc-api-side-list' + (selectMode === true ? ' is-selecting' : '') },
               groups.length === 0
                 ? h('div', { className: 'dsh-dsc-api-side-empty' }, t('api.emptySide'))
                 : groups.map((group) =>
@@ -12057,17 +12391,42 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                           'div',
                           {
                             key: session.id,
-                            className: 'dsh-dsc-api-item' + (session.id === store.activeId ? ' is-active' : ''),
-                            role: 'button',
+                            className:
+                              'dsh-dsc-api-item' +
+                              (selectMode === true
+                                ? selectedIdSet.has(session.id)
+                                  ? ' is-selected'
+                                  : ''
+                                : session.id === store.activeId
+                                  ? ' is-active'
+                                  : ''),
+                            role: selectMode === true ? 'checkbox' : 'button',
+                            'aria-checked': selectMode === true ? selectedIdSet.has(session.id) : undefined,
                             tabIndex: 0,
                             title: session.title === '' ? t('api.untitled') : session.title,
-                            onClick: () => selectSession(session.id),
+                            onClick: () => {
+                              if (selectMode === true) toggleSelection(session.id);
+                              else selectSession(session.id);
+                            },
                             onKeyDown: (event) => {
                               if (event.key !== 'Enter' && event.key !== ' ') return;
                               event.preventDefault();
-                              selectSession(session.id);
+                              if (selectMode === true) toggleSelection(session.id);
+                              else selectSession(session.id);
                             },
                           },
+                          selectMode === true
+                            ? h(
+                                'span',
+                                {
+                                  className:
+                                    'dsh-dsc-api-selectbox' +
+                                    (selectedIdSet.has(session.id) ? ' is-checked' : ''),
+                                  'aria-hidden': true,
+                                },
+                                selectedIdSet.has(session.id) ? h(CheckGlyph, { size: 12 }) : null,
+                              )
+                            : null,
                           h(
                             'span',
                             { className: 'dsh-dsc-api-item-title' },
@@ -12088,20 +12447,22 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                                 t('api.origin.badge'),
                               )
                             : null,
-                          h(
-                            'button',
-                            {
-                              type: 'button',
-                              className: 'dsh-dsc-api-item-del',
-                              title: t('api.delete'),
-                              'aria-label': t('api.delete'),
-                              onClick: (event) => {
-                                event.stopPropagation();
-                                removeSession(session.id);
-                              },
-                            },
-                            '\u00d7',
-                          ),
+                          selectMode === true
+                            ? null
+                            : h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dsh-dsc-api-item-del',
+                                  title: t('api.delete'),
+                                  'aria-label': t('api.delete'),
+                                  onClick: (event) => {
+                                    event.stopPropagation();
+                                    removeSession(session.id);
+                                  },
+                                },
+                                '\u00d7',
+                              ),
                         ),
                       ),
                     ),
@@ -12110,12 +12471,32 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             h(
               'div',
               { className: 'dsh-dsc-api-side-foot' },
-              h(
-                'div',
-                { className: 'dsh-dsc-api-provider', title: providerLabel },
-                h('span', { className: 'dsh-dsc-api-provider-icon' }, h(ProviderGlyph, { size: 16 })),
-                h('span', { className: 'dsh-dsc-api-provider-label' }, providerLabel),
-              ),
+              selectMode === true
+                ? h(
+                    'div',
+                    { className: 'dsh-dsc-api-batch' },
+                    h(
+                      'button',
+                      { type: 'button', className: 'dsh-dsc-api-batchcancel', onClick: exitSelectMode },
+                      t('api.cancelSelect'),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'dsh-dsc-api-batchdelete',
+                        disabled: selectedSessionIds.length === 0 || busy === true,
+                        onClick: removeSelected,
+                      },
+                      t('api.deleteSelected', { count: selectedSessionIds.length }),
+                    ),
+                  )
+                : h(
+                    'div',
+                    { className: 'dsh-dsc-api-provider', title: providerLabel },
+                    h('span', { className: 'dsh-dsc-api-provider-icon' }, h(ProviderGlyph, { size: 16 })),
+                    h('span', { className: 'dsh-dsc-api-provider-label' }, providerLabel),
+                  ),
             ),
           ),
           narrow === true && sideOpen === true
@@ -21966,6 +22347,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiRecentSessions,
         apiSearchSessions,
         API_SEARCH_RESULT_LIMIT,
+        apiToggleSelectedId,
+        apiRemoveSessions,
         API_SEARCH_SCAN_CHARS,
         apiCustomModelList,
         normalizeCustomModelId,

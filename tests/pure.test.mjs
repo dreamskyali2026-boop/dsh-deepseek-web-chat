@@ -230,6 +230,8 @@ const {
   apiRecentSessions,
   apiSearchSessions,
   API_SEARCH_RESULT_LIMIT,
+  apiToggleSelectedId,
+  apiRemoveSessions,
   apiCustomModelList,
   normalizeCustomModelId,
   isRetryableApiError,
@@ -247,6 +249,84 @@ const t = (key, values = {}) =>
           .map(([name, value]) => name + '=' + String(value))
           .join(',') +
         ')');
+
+const findInTree = (node, predicate) => {
+  if (node === null || node === undefined || typeof node !== 'object') return null;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findInTree(child, predicate);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (predicate(node)) return node;
+  const children = node.props === undefined ? null : node.props.children;
+  return findInTree(children, predicate);
+};
+
+const findByClass = (node, className) =>
+  findInTree(
+    node,
+    (candidate) =>
+      candidate.props !== undefined &&
+      typeof candidate.props.className === 'string' &&
+      candidate.props.className.split(/\s+/).includes(className),
+  );
+
+const apiBatchFixture = () => {
+  const now = Date.now();
+  const row = (id, title, age) => ({
+    id,
+    title,
+    titleAt: 1,
+    createdAt: now - age,
+    updatedAt: now - age,
+    model: 'deepseek-chat',
+    messages: [{ id: 'u-' + id, role: 'user', text: title, createdAt: now - age }],
+  });
+  return {
+    version: 1,
+    activeId: 'chat-batch-b',
+    sessions: [
+      row('chat-batch-a', '甲', 3000),
+      row('chat-batch-b', '乙', 2000),
+      row('chat-batch-c', '丙', 1000),
+    ],
+  };
+};
+
+const installApiStateStub = (states) => {
+  let stateIndex = 0;
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      const set = (value) => {
+        states[index] = typeof value === 'function' ? value(states[index]) : value;
+      };
+      return [states[index], set];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  return {
+    reset() {
+      stateIndex = 0;
+    },
+  };
+};
 
 test('estimateTokens is positive and grows with content', () => {
   assert.ok(estimateTokens('hello') >= 1);
@@ -5433,5 +5513,166 @@ test('greetingKeys resolves an existing title and hint for every period', () => 
     assert.equal(typeof zh[keys.hintKey], 'string');
     assert.equal(typeof en[keys.titleKey], 'string');
     assert.equal(typeof en[keys.hintKey], 'string');
+  }
+});
+
+test('api batch deletion helpers stay immutable and choose a valid active chat', () => {
+  assert.deepEqual(apiToggleSelectedId([], 'chat-a'), ['chat-a']);
+  assert.deepEqual(apiToggleSelectedId(['chat-a'], 'chat-a'), []);
+  assert.deepEqual(apiToggleSelectedId(['chat-a', 'chat-a', 7, 'chat-b'], 'chat-c'), ['chat-a', 'chat-b', 'chat-c']);
+  assert.deepEqual(apiToggleSelectedId(null, 'chat-a'), ['chat-a']);
+  assert.deepEqual(apiToggleSelectedId(['chat-a'], ''), ['chat-a']);
+
+  const store = {
+    version: 1,
+    activeId: 'chat-b',
+    sessions: [{ id: 'chat-a' }, { id: 'chat-b' }, { id: 'chat-c' }],
+  };
+  const kept = apiRemoveSessions(store, ['chat-a']);
+  assert.equal(kept.activeId, 'chat-b', 'the active chat stays open when it was not selected');
+  assert.deepEqual(kept.sessions.map((session) => session.id), ['chat-b', 'chat-c']);
+  assert.equal(store.sessions.length, 3, 'the input store is never mutated');
+  assert.equal(apiRemoveSessions(store, ['chat-b']).activeId, 'chat-a', 'the first remaining chat opens');
+  assert.equal(apiRemoveSessions(store, ['chat-a', 'chat-b', 'chat-c']).activeId, null);
+  assert.deepEqual(apiRemoveSessions(store, ['unknown']).sessions.map((session) => session.id), [
+    'chat-a',
+    'chat-b',
+    'chat-c',
+  ]);
+  assert.equal(apiRemoveSessions(null, ['chat-a']).activeId, null);
+  assert.equal(apiRemoveSessions(store, ['chat-b']).version, 1);
+});
+
+test('ApiChat sidebar offers multi-select delete and toggles checked chats', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  try {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    saveApiStore(apiBatchFixture());
+    const states = [];
+    const stub = installApiStateStub(states);
+    const props = { t, settings: normalizeSettings({ chatSource: 'api' }), updateSetting() {} };
+    let panel = ApiChat(props);
+    const entry = findByClass(panel, 'dsh-dsc-api-selectentry');
+    assert.ok(entry !== null, 'the batch delete entry is rendered');
+    assert.equal(entry.props.disabled, false);
+    assert.match(JSON.stringify(panel), /api\.selectHistories/);
+    assert.match(JSON.stringify(panel), /api\.multiSelect/);
+    assert.equal(findByClass(panel, 'dsh-dsc-api-selectbar'), null, 'selection mode starts off');
+    entry.props.onClick();
+    assert.equal(states[25], true, 'the entry turns on selection mode');
+    assert.deepEqual(states[26], [], 'a new selection starts empty');
+
+    stub.reset();
+    panel = ApiChat(props);
+    assert.ok(findByClass(panel, 'dsh-dsc-api-selectbar') !== null);
+    let flat = JSON.stringify(panel);
+    assert.match(flat, /api\.selectedCount\(count=0\)/);
+    assert.equal((flat.match(/"role":"checkbox"/g) || []).length, 3);
+    assert.equal(flat.includes('dsh-dsc-api-item-del'), false, 'single delete hides during batch mode');
+    assert.equal(findByClass(panel, 'dsh-dsc-api-batchdelete').props.disabled, true);
+    const first = findInTree(panel, (node) => node.props !== undefined && node.props.role === 'checkbox');
+    assert.ok(first !== null);
+    first.props.onClick();
+    assert.equal(states[26].length, 1, 'clicking a chat checks it instead of switching to it');
+    const checkedId = states[26][0];
+
+    stub.reset();
+    panel = ApiChat(props);
+    flat = JSON.stringify(panel);
+    assert.match(flat, /api\.selectedCount\(count=1\)/);
+    assert.equal(findByClass(panel, 'dsh-dsc-api-selectall').props.children, 'api.selectAll');
+    findByClass(panel, 'dsh-dsc-api-selectall').props.onClick();
+    assert.equal(states[26].length, 3, 'select all checks every chat');
+    assert.equal(states[26].includes(checkedId), true);
+
+    stub.reset();
+    panel = ApiChat(props);
+    assert.equal(findByClass(panel, 'dsh-dsc-api-selectall').props.children, 'api.deselectAll');
+    findByClass(panel, 'dsh-dsc-api-selectall').props.onClick();
+    assert.deepEqual(states[26], [], 'select all flips into clear all');
+
+    stub.reset();
+    panel = ApiChat(props);
+    findByClass(panel, 'dsh-dsc-api-batchcancel').props.onClick();
+    assert.equal(states[25], false);
+    assert.deepEqual(states[26], []);
+
+    states[2] = true;
+    stub.reset();
+    panel = ApiChat(props);
+    const busyEntry = findByClass(panel, 'dsh-dsc-api-selectentry');
+    assert.equal(busyEntry.props.disabled, true);
+    assert.equal(busyEntry.props.title, 'api.selectBusy');
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+  }
+});
+
+test('ApiChat batch delete confirms, cancels safely and persists only the checked chats', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  const messages = [];
+  let allow = false;
+  window.confirm = (message) => {
+    messages.push(message);
+    return allow;
+  };
+  try {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    saveApiStore(apiBatchFixture());
+    const states = [];
+    states[25] = true;
+    states[26] = ['chat-batch-a', 'chat-batch-c'];
+    installApiStateStub(states);
+    const props = { t, settings: normalizeSettings({ chatSource: 'api' }), updateSetting() {} };
+    let panel = ApiChat(props);
+    const deleteButton = findByClass(panel, 'dsh-dsc-api-batchdelete');
+    assert.equal(deleteButton.props.disabled, false);
+    deleteButton.props.onClick();
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0], 'api.confirmDeleteSelected(count=2)');
+    assert.equal(JSON.parse(window.localStorage.getItem('dsh-deepseek-web-chat.api.v1')).sessions.length, 3);
+    assert.equal(states[25], true, 'cancelling the confirm keeps selection mode');
+    assert.equal(states[26].length, 2);
+
+    allow = true;
+    deleteButton.props.onClick();
+    assert.equal(messages.length, 2);
+    const persisted = JSON.parse(window.localStorage.getItem('dsh-deepseek-web-chat.api.v1'));
+    assert.deepEqual(persisted.sessions.map((session) => session.id), ['chat-batch-b']);
+    assert.equal(persisted.activeId, 'chat-batch-b', 'the surviving active chat stays open');
+    assert.equal(states[25], false);
+    assert.deepEqual(states[26], []);
+
+    const stub = installApiStateStub(states);
+    stub.reset();
+    panel = ApiChat(props);
+    assert.equal(findByClass(panel, 'dsh-dsc-api-selectbar'), null);
+    assert.equal((JSON.stringify(panel).match(/"role":"checkbox"/g) || []).length, 0);
+    assert.match(JSON.stringify(panel), /乙/);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
+  }
+});
+
+test('both locales define the batch delete copy', () => {
+  for (const key of [
+    'api.multiSelect',
+    'api.selectHistories',
+    'api.selectHint',
+    'api.selectSearchDisabled',
+    'api.selectBusy',
+    'api.selectedCount',
+    'api.selectAll',
+    'api.deselectAll',
+    'api.cancelSelect',
+    'api.deleteSelected',
+    'api.confirmDeleteSelected',
+  ]) {
+    const definitions = source.match(new RegExp("'" + key.replace(/\./g, '\\.') + "':", 'g'));
+    assert.ok(definitions !== null && definitions.length === 2, key + ' defined in zh and en');
   }
 });
