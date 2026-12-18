@@ -33,7 +33,9 @@ const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
 const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.16.0';
+const HOST_VERSION = '3.17.0';
+/** Reasoning levels accepted by DeepSeek Messages and mapped for custom protocols. */
+const REASONING_EFFORT_IDS = Object.freeze(['off', 'low', 'high', 'max']);
 /** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
 const TITLE_TIMEOUT_MS = 40000;
 /** Longest title accepted from the model. */
@@ -1147,6 +1149,13 @@ function normalizeChatPayload(raw) {
   // A custom endpoint has no Files API, so a `file` reference would be invalid.
   if (providerId !== 'official' && fileImages > 0) return null;
   const maxTokens = Number.isFinite(raw.maxTokens) ? Math.round(raw.maxTokens) : null;
+  // V3.17: explicit reasoningEffort wins; an older client's boolean maps on to high.
+  const reasoningEffort =
+    typeof raw.reasoningEffort === 'string' && REASONING_EFFORT_IDS.includes(raw.reasoningEffort)
+      ? raw.reasoningEffort
+      : raw.thinking === true
+        ? 'high'
+        : 'off';
   return {
     providerId,
     baseUrl,
@@ -1154,7 +1163,8 @@ function normalizeChatPayload(raw) {
     system,
     model,
     messages,
-    thinking: raw.thinking === true,
+    thinking: reasoningEffort !== 'off',
+    reasoningEffort,
     search: raw.search === true,
     title: providerId === 'official' && raw.title === true,
     maxTokens: maxTokens !== null && maxTokens >= 256 && maxTokens <= 64000 ? maxTokens : null,
@@ -1299,6 +1309,20 @@ function contentTextLength(content) {
 }
 
 /**
+ * @param payload - normalized chat envelope (older shapes only carry thinking).
+ * @returns the canonical reasoning level for upstream request building.
+ */
+function reasoningEffortOf(payload) {
+  if (payload !== null && typeof payload === 'object') {
+    if (typeof payload.reasoningEffort === 'string' && REASONING_EFFORT_IDS.includes(payload.reasoningEffort)) {
+      return payload.reasoningEffort;
+    }
+    if (payload.thinking === true) return 'high';
+  }
+  return 'off';
+}
+
+/**
  * Build the exact upstream request. The Client half never chooses the system
  * prompt, the safety level, or the stream flag.
  * @param payload - normalized chat envelope.
@@ -1307,15 +1331,18 @@ function contentTextLength(content) {
 function buildUpstreamBody(payload) {
   const tools = [{ type: 'deepseek_read_url', name: 'deepseek_read_url' }];
   if (payload.search === true) tools.push({ type: 'deepseek_web_search', name: 'deepseek_web_search' });
+  const effort = reasoningEffortOf(payload);
+  const thinking = effort !== 'off';
   const body = {
     model: payload.model,
     system: API_SYSTEM_PROMPT,
     messages: payload.messages,
-    thinking: { type: payload.thinking === true ? 'enabled' : 'disabled' },
+    thinking: { type: thinking ? 'enabled' : 'disabled' },
     safety_check: { level: 'high' },
     tools,
     stream: true,
   };
+  if (thinking) body.output_config = { effort };
   if (payload.title === true) body.title = { enabled: true };
   if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
   return body;
@@ -1338,26 +1365,29 @@ function buildUpstreamRequest(payload, provider) {
     const protocol = resolved.protocol;
     const baseUrl = resolved.baseUrl;
     const messages = payload.messages.filter((message) => message.role !== 'latest_reminder');
+    const effort = reasoningEffortOf(payload);
+    const wireEffort = effort === 'off' ? 'none' : effort;
     let body;
     if (protocol === 'openai') {
       body = { model: payload.model, messages: toOpenAiMessages(messages), stream: true };
       if (payload.system !== '') body.messages = [{ role: 'system', content: payload.system }, ...body.messages];
       // Always state the intent: relays such as token.cvte.com reason by
       // default, so omitting the field leaves thinking on when the switch is off.
-      body.reasoning_effort = payload.thinking === true ? 'high' : 'none';
+      body.reasoning_effort = wireEffort;
       if (payload.search === true) body.web_search_options = {};
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     } else if (protocol === 'openai-responses') {
       body = { model: payload.model, input: toResponsesInput(messages), stream: true };
       if (payload.system !== '') body.instructions = payload.system;
-      body.reasoning = { effort: payload.thinking === true ? 'high' : 'none' };
+      body.reasoning = { effort: wireEffort };
       if (payload.search === true) body.tools = [{ type: 'web_search' }];
       if (payload.maxTokens !== null) body.max_output_tokens = payload.maxTokens;
     } else {
       body = { model: payload.model, messages, stream: true, max_tokens: 8192 };
       if (payload.system !== '') body.system = payload.system;
       body.thinking =
-        payload.thinking === true ? { type: 'enabled', budget_tokens: 2048 } : { type: 'disabled' };
+        effort === 'off' ? { type: 'disabled' } : { type: 'enabled', budget_tokens: 2048 };
+      if (effort !== 'off') body.output_config = { effort };
       if (payload.search === true) body.tools = [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }];
       if (payload.maxTokens !== null) body.max_tokens = payload.maxTokens;
     }

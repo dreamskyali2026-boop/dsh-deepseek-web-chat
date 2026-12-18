@@ -176,6 +176,13 @@ const {
   refreshUpdate,
   ApiChat,
   API_MODELS,
+  API_EFFORT_IDS,
+  normalizeApiEffort,
+  apiModelEfforts,
+  apiModelDefaultEffort,
+  apiResolveEffort,
+  mergeApiModels,
+  normalizeApiModelRow,
   API_GREETINGS,
   API_GREETING_PERIODS,
   apiGreetingMessages,
@@ -4086,7 +4093,7 @@ test('settings default to web and accept the api fields', () => {
   const settings = normalizeSettings({});
   assert.equal(settings.chatSource, 'web');
   assert.equal(settings.apiModel, 'deepseek-flash');
-  assert.equal(settings.apiThinking, false);
+  assert.equal(settings.apiEffort, 'off');
   assert.equal(settings.apiSearch, false);
   assert.equal(settings.apiHistoryTurns, 20);
   assert.equal(settings.apiAutoTitle, true);
@@ -4096,15 +4103,53 @@ test('settings default to web and accept the api fields', () => {
   const api = normalizeSettings({
     chatSource: 'api',
     apiModel: 'deepseek-v4-pro',
-    apiThinking: true,
+    apiEffort: 'max',
     apiSearch: true,
     apiHistoryTurns: 999,
   });
   assert.equal(api.chatSource, 'api');
   assert.equal(api.apiModel, 'deepseek-v4-pro');
-  assert.equal(api.apiThinking, true);
+  assert.equal(api.apiEffort, 'max');
   assert.equal(api.apiSearch, true);
   assert.equal(api.apiHistoryTurns, 60);
+
+  // V3.16 stored only a boolean. Keep on -> the old high mapping, off -> off.
+  assert.equal(normalizeSettings({ apiThinking: true }).apiEffort, 'high');
+  assert.equal(normalizeSettings({ apiThinking: false }).apiEffort, 'off');
+  assert.equal(normalizeSettings({ apiEffort: 'ultra', apiThinking: true }).apiEffort, 'high');
+});
+
+test('reasoning effort helpers follow model metadata and keep off available', () => {
+  assert.deepEqual(API_EFFORT_IDS, ['off', 'low', 'high', 'max']);
+  assert.equal(normalizeApiEffort('max'), 'max');
+  assert.equal(normalizeApiEffort('medium'), '');
+  assert.equal(normalizeApiEffort(''), '');
+
+  const flash = { id: 'deepseek-flash', efforts: ['low', 'high', 'max'], defaultEffort: 'high' };
+  assert.deepEqual(apiModelEfforts(flash), ['off', 'low', 'high', 'max']);
+  assert.deepEqual(apiModelEfforts({ id: 'x', efforts: ['minimal', 'high'], defaultEffort: 'high' }), ['off', 'high']);
+  assert.deepEqual(apiModelEfforts({ id: 'x' }), ['off', 'low', 'high', 'max']);
+  assert.equal(apiModelDefaultEffort(flash), 'high');
+  assert.equal(apiModelDefaultEffort({ id: 'x', efforts: ['low', 'max'], defaultEffort: 'max' }), 'max');
+  assert.equal(apiModelDefaultEffort({ id: 'x', efforts: ['low'] }), 'low');
+  assert.equal(apiResolveEffort('max', flash), 'max');
+  assert.equal(apiResolveEffort('low', { id: 'x', efforts: ['high'], defaultEffort: 'high' }), 'high');
+  assert.equal(apiResolveEffort('max', { id: 'x' }), 'max');
+
+  assert.deepEqual(
+    normalizeApiModelRow({ id: 'deepseek-flash', name: 'Live Flash', efforts: ['low', 'high', 'max', 'bogus'], defaultEffort: 'high' }),
+    { id: 'deepseek-flash', name: 'Live Flash', efforts: ['low', 'high', 'max'], defaultEffort: 'high' },
+  );
+  assert.equal(normalizeApiModelRow(null), null);
+  const merged = mergeApiModels([
+    { id: 'deepseek-flash', name: 'Live Flash', efforts: [], defaultEffort: '' },
+    { id: 'new-model', name: 'New' },
+  ]);
+  assert.equal(merged[0].name, 'Live Flash');
+  assert.deepEqual(merged[0].efforts, ['low', 'high', 'max']);
+  assert.equal(merged[0].defaultEffort, 'high');
+  assert.ok(merged.some((model) => model.id === 'deepseek-v4-pro'));
+  assert.ok(merged.some((model) => model.id === 'new-model'));
 });
 
 test('API mode renders the local chat surface instead of the embedded page', () => {
@@ -4203,7 +4248,7 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
   try {
     const panel = ApiChat({
       t,
-      settings: normalizeSettings({ chatSource: 'api', apiThinking: true, apiSearch: true }),
+      settings: normalizeSettings({ chatSource: 'api', apiEffort: 'max', apiSearch: true }),
       updateSetting() {},
     });
     const flat = JSON.stringify(panel);
@@ -4218,7 +4263,8 @@ test('ApiChat renders its toolbar, empty state and composer', () => {
     assert.match(flat, /dsh-dsc-api-provider/);
     assert.match(flat, /api\.welcome/);
     assert.match(flat, /api\.placeholder/);
-    assert.match(flat, /api\.thinking/);
+    assert.match(flat, /api\.effort\.max/);
+    assert.match(flat, /dsh-dsc-api-model-trigger-effort/);
     assert.match(flat, /api\.search/);
     assert.match(flat, /api\.empty/);
     assert.match(flat, /api\.send/);
@@ -4391,7 +4437,7 @@ test('ApiChat renders a DeepSeek-style thread for an existing session', () => {
   }
 });
 
-test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
+test('ApiChat keeps Search and exposes the reasoning level for a custom endpoint', () => {
   const previousWindow = globalThis.window;
   globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
   window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
@@ -4446,9 +4492,10 @@ test('ApiChat keeps DeepThink and Search toggles for a custom endpoint', () => {
     assert.match(flat, /api\.searchHintCustom/);
     assert.match(flat, /dsh-dsc-api-model is-dock/);
     assert.equal(flat.includes('is-glass'), false);
-    assert.match(flat, /api\.thinking/);
+    assert.match(flat, /api\.effort\.off/);
     assert.match(flat, /api\.search/);
     assert.match(flat, /dsh-dsc-api-pill/);
+    assert.match(flat, /dsh-dsc-api-model-trigger-effort/);
   } finally {
     globalThis.window = previousWindow;
   }
@@ -4852,7 +4899,8 @@ test('ApiChat model trigger shows the active provider and model', () => {
     const flat = JSON.stringify(panel);
     assert.match(flat, /dsh-dsc-api-model-trigger/);
     assert.match(flat, /relay-b/);
-    assert.match(flat, /aria-haspopup":"listbox/);
+    assert.match(flat, /aria-haspopup":"menu/);
+    assert.match(flat, /api\.effort\.off/);
     assert.equal(flat.includes('dsh-dsc-api-model-menu'), false);
     assert.equal(flat.includes('dsh-dsc-api-top-tools'), false);
   } finally {
@@ -4860,6 +4908,83 @@ test('ApiChat model trigger shows the active provider and model', () => {
     globalThis.window = previousWindow;
     stateIndex = 0;
     states.length = 0;
+  }
+});
+
+test('ApiChat model menu shows Model / Effort rows and a four-level effort pane', () => {
+  const previousWindow = globalThis.window;
+  globalThis.window = { ...previousWindow, innerWidth: 1200, innerHeight: 800 };
+  window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+  let stateIndex = 0;
+  const states = [];
+  states[7] = true; // pickerOpen; the menu is otherwise unrendered
+  const updates = [];
+  Object.assign(reactStub, {
+    createElement(type, props, ...children) {
+      return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+    },
+    useState(initial) {
+      const index = stateIndex++;
+      if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
+      return [states[index], () => {}];
+    },
+    useRef(value) {
+      return { current: value };
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useCallback(fn) {
+      return fn;
+    },
+    useSyncExternalStore(subscribe, getSnapshot) {
+      return getSnapshot();
+    },
+  });
+  const settings = normalizeSettings({ chatSource: 'api', apiEffort: 'max' });
+  const render = () => {
+    stateIndex = 0;
+    return ApiChat({ t, settings, updateSetting: (key, value) => updates.push([key, value]) });
+  };
+  try {
+    let panel = render();
+    let flat = JSON.stringify(panel);
+    assert.match(flat, /dsh-dsc-api-model-menu is-root/);
+    assert.match(flat, /api\.modelSettings/);
+    assert.match(flat, /api\.reasoningLevel/);
+    assert.equal((flat.match(/"className":"dsh-dsc-api-model-row"/g) || []).length, 2);
+    assert.match(flat, /api\.effort\.max/);
+    assert.equal(flat.includes('api.searchModel'), false, 'the root menu does not show the model list yet');
+    assert.equal(flat.includes('api.effort.low'), false, 'the root menu shows the current level only');
+
+    states[27] = 'effort';
+    panel = render();
+    flat = JSON.stringify(panel);
+    assert.equal((flat.match(/"role":"menuitemradio"/g) || []).length, 4);
+    const selected = findInTree(
+      panel,
+      (node) => node !== null && typeof node === 'object' && node.props !== undefined && node.props.role === 'menuitemradio' && node.props['aria-checked'] === true,
+    );
+    assert.ok(selected);
+    assert.match(JSON.stringify(selected), /api\.effort\.max/);
+    const low = findInTree(
+      panel,
+      (node) => node !== null && typeof node === 'object' && node.props !== undefined && node.props.role === 'menuitemradio' && JSON.stringify(node).includes('api.effort.low'),
+    );
+    assert.ok(low);
+    low.props.onClick();
+    assert.deepEqual(updates.at(-1), ['apiEffort', 'low']);
+    assert.match(flat, /api\.back/);
+
+    states[27] = 'model';
+    panel = render();
+    flat = JSON.stringify(panel);
+    assert.match(flat, /api\.searchModel/);
+    assert.match(flat, /api\.modelPicker/);
+    assert.match(flat, /DeepSeek V4\.1 Flash/);
+    assert.match(flat, /dsh-dsc-api-model-groups/);
+  } finally {
+    window.localStorage.removeItem('dsh-deepseek-web-chat.api.v1');
+    globalThis.window = previousWindow;
   }
 });
 

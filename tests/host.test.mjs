@@ -1063,7 +1063,52 @@ test('custom thinking and search map to each protocol fields', () => {
     normalizeChatPayload(customChat({ protocol: 'anthropic', thinking: true, search: true })),
   );
   assert.deepEqual(anthropic.body.thinking, { type: 'enabled', budget_tokens: 2048 });
+  assert.deepEqual(anthropic.body.output_config, { effort: 'high' });
   assert.deepEqual(anthropic.body.tools, [{ type: 'deepseek_web_search', name: 'deepseek_web_search' }]);
+});
+
+test('reasoningEffort accepts low/high/max and off, and migrates the thinking flag', () => {
+  const max = normalizeChatPayload(validChatPayload({ thinking: false, reasoningEffort: 'max' }));
+  assert.equal(max.thinking, true);
+  assert.equal(max.reasoningEffort, 'max');
+  const off = normalizeChatPayload(validChatPayload({ thinking: true, reasoningEffort: 'off' }));
+  assert.equal(off.thinking, false);
+  assert.equal(off.reasoningEffort, 'off');
+  assert.equal(normalizeChatPayload(validChatPayload({ thinking: true })).reasoningEffort, 'high');
+  assert.equal(normalizeChatPayload(validChatPayload({ thinking: false })).reasoningEffort, 'off');
+  assert.equal(normalizeChatPayload(validChatPayload({ reasoningEffort: 'medium' })).reasoningEffort, 'off');
+  assert.equal(normalizeChatPayload(validChatPayload({ thinking: true, reasoningEffort: 'bogus' })).reasoningEffort, 'high');
+  const legacyBody = buildUpstreamBody(normalizeChatPayload(validChatPayload({ thinking: true })));
+  assert.deepEqual(legacyBody.output_config, { effort: 'high' });
+});
+
+test('official output_config.effort is sent only while thinking is enabled', () => {
+  for (const effort of ['low', 'high', 'max']) {
+    const body = buildUpstreamBody(normalizeChatPayload(validChatPayload({ reasoningEffort: effort })));
+    assert.deepEqual(body.thinking, { type: 'enabled' });
+    assert.deepEqual(body.output_config, { effort });
+  }
+  const off = buildUpstreamBody(normalizeChatPayload(validChatPayload({ reasoningEffort: 'off' })));
+  assert.deepEqual(off.thinking, { type: 'disabled' });
+  assert.equal('output_config' in off, false);
+});
+
+test('custom protocols forward the selected reasoning level', () => {
+  const openai = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'openai', thinking: false, reasoningEffort: 'max', search: false })),
+  );
+  assert.equal(openai.body.reasoning_effort, 'max');
+
+  const responses = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'openai-responses', thinking: false, reasoningEffort: 'low', search: false })),
+  );
+  assert.deepEqual(responses.body.reasoning, { effort: 'low' });
+
+  const anthropic = buildUpstreamRequest(
+    normalizeChatPayload(customChat({ protocol: 'anthropic', thinking: false, reasoningEffort: 'max', search: false })),
+  );
+  assert.deepEqual(anthropic.body.thinking, { type: 'enabled', budget_tokens: 2048 });
+  assert.deepEqual(anthropic.body.output_config, { effort: 'max' });
 });
 
 test('a custom endpoint is told explicitly to skip thinking when the switch is off', () => {

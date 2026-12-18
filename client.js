@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.16.0';
+    const PLUGIN_VERSION = '3.17.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -108,9 +108,22 @@ window.__ModuleLoader__.load({
     /** Per-message clamp so one long pasted message cannot crowd out the rest. */
     const API_TITLE_MESSAGE_CHARS = 2000;
     const API_MODELS = Object.freeze([
-      Object.freeze({ id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash' }),
-      Object.freeze({ id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' }),
+      Object.freeze({
+        id: 'deepseek-flash',
+        name: 'DeepSeek V4.1 Flash',
+        efforts: Object.freeze(['low', 'high', 'max']),
+        defaultEffort: 'high',
+      }),
+      Object.freeze({
+        id: 'deepseek-v4-pro',
+        name: 'DeepSeek V4 Pro',
+        efforts: Object.freeze(['low', 'high', 'max']),
+        defaultEffort: 'high',
+      }),
     ]);
+    /** Reasoning levels accepted by the DeepSeek API; `off` disables thinking. */
+    const API_EFFORT_IDS = Object.freeze(['off', 'low', 'high', 'max']);
+    const API_EFFORT_SET = new Set(API_EFFORT_IDS);
     const API_SESSION_LIMIT = 50;
     const API_MESSAGE_LIMIT = 200;
     const API_TEXT_LIMIT = 200000;
@@ -200,7 +213,7 @@ window.__ModuleLoader__.load({
       bossKey: true,
       chatSource: 'web',
       apiModel: 'deepseek-flash',
-      apiThinking: false,
+      apiEffort: 'off',
       apiSearch: false,
       apiShowReasoning: true,
       apiGlass: true,
@@ -563,6 +576,71 @@ window.__ModuleLoader__.load({
       return ids;
     }
 
+    /** @returns a canonical reasoning level id, or an empty string when invalid. */
+    function normalizeApiEffort(value) {
+      return typeof value === 'string' && API_EFFORT_SET.has(value) ? value : '';
+    }
+
+    /**
+     * @param model - model option, optionally carrying `efforts` from /models.
+     * @returns level ids in display order. `off` is always offered because
+     * DeepSeek accepts it even though the listing only announces non-off levels.
+     */
+    function apiModelEfforts(model) {
+      const offered =
+        model !== null && typeof model === 'object' && Array.isArray(model.efforts)
+          ? model.efforts.filter((id) => API_EFFORT_SET.has(id))
+          : [];
+      if (offered.length === 0) return API_EFFORT_IDS.slice();
+      return API_EFFORT_IDS.filter((id) => id === 'off' || offered.includes(id));
+    }
+
+    /** @returns the listed default when it is offered, otherwise a safe fallback. */
+    function apiModelDefaultEffort(model) {
+      const options = apiModelEfforts(model);
+      const declared =
+        model !== null && typeof model === 'object' ? normalizeApiEffort(model.defaultEffort) : '';
+      if (declared !== '' && options.includes(declared)) return declared;
+      if (options.includes('high')) return 'high';
+      const active = options.find((id) => id !== 'off');
+      return active === undefined ? 'off' : active;
+    }
+
+    /** @returns the level actually used: keep a supported choice, else use the model default. */
+    function apiResolveEffort(effort, model) {
+      const chosen = normalizeApiEffort(effort);
+      return chosen !== '' && apiModelEfforts(model).includes(chosen) ? chosen : apiModelDefaultEffort(model);
+    }
+
+    /** Overlay the bundled models onto the live listing and backfill effort metadata. */
+    function mergeApiModels(list) {
+      const merged = Array.isArray(list) ? list.slice() : [];
+      for (const model of API_MODELS) {
+        const index = merged.findIndex((row) => row !== null && typeof row === 'object' && row.id === model.id);
+        if (index < 0) {
+          merged.push(model);
+          continue;
+        }
+        const row = merged[index];
+        if (!Array.isArray(row.efforts) || row.efforts.length === 0) {
+          merged[index] = { ...row, efforts: model.efforts.slice(), defaultEffort: row.defaultEffort || model.defaultEffort };
+        }
+      }
+      return merged;
+    }
+
+    /** Normalize one /models row from the Host; unknown levels are discarded. */
+    function normalizeApiModelRow(row) {
+      if (row === null || typeof row !== 'object' || typeof row.id !== 'string') return null;
+      const efforts = Array.isArray(row.efforts) ? row.efforts.filter((id) => API_EFFORT_SET.has(id)) : [];
+      return {
+        id: row.id,
+        name: typeof row.name === 'string' && row.name !== '' ? row.name : row.id,
+        efforts,
+        defaultEffort: normalizeApiEffort(row.defaultEffort),
+      };
+    }
+
     function normalizeSettings(value) {
       const raw = value !== null && typeof value === 'object' ? value : {};
       const mode = HANDOFF_MODES.includes(raw.defaultMode) ? raw.defaultMode : DEFAULT_SETTINGS.defaultMode;
@@ -620,7 +698,14 @@ window.__ModuleLoader__.load({
             : API_MODELS.some((model) => model.id === raw.apiModel)
               ? raw.apiModel
               : normalizeCustomModelId(raw.apiModel) || DEFAULT_SETTINGS.apiModel,
-        apiThinking: typeof raw.apiThinking === 'boolean' ? raw.apiThinking : DEFAULT_SETTINGS.apiThinking,
+        apiEffort: (() => {
+          const chosen = normalizeApiEffort(raw.apiEffort);
+          if (chosen !== '') return chosen;
+          // V3.16 and earlier stored a boolean only. Keep on => the old high
+          // request value; off stays off. New saves always carry apiEffort.
+          if (typeof raw.apiThinking === 'boolean') return raw.apiThinking ? 'high' : 'off';
+          return DEFAULT_SETTINGS.apiEffort;
+        })(),
         apiSearch: typeof raw.apiSearch === 'boolean' ? raw.apiSearch : DEFAULT_SETTINGS.apiSearch,
         apiShowReasoning:
           typeof raw.apiShowReasoning === 'boolean' ? raw.apiShowReasoning : DEFAULT_SETTINGS.apiShowReasoning,
@@ -2438,8 +2523,7 @@ window.__ModuleLoader__.load({
       'source.webCurrent': '当前：DeepSeek 网页聊天',
       'source.apiCurrent': '当前：API 聊天',
       'settings.apiModel': '模型',
-      'settings.apiThinking': '深度思考（DeepThink）',
-      'settings.apiThinkingHint': '开启后先思考再回答，速度稍慢；与网页版开关一致。',
+      'settings.apiEffortHint': '控制 API 请求的思考强度；也可以在输入框右下角的模型菜单里切换。部分模型只支持其中的部分档位。',
       'settings.apiSearch': '智能搜索',
       'settings.apiSearchHint': '允许模型联网搜索并给出引用。',
       'api.searchHintCustom': '联网搜索由供应商执行：服务端不支持时开关会被忽略；可尝试把协议改成 Anthropic 兼容。',
@@ -2470,7 +2554,7 @@ window.__ModuleLoader__.load({
       'settings.apiProtocol.responses': 'OpenAI Responses（/v1/responses）',
       'settings.apiProtocol.anthropic': 'Anthropic 兼容（/v1/messages）',
       'settings.apiCustomTogglesHint':
-        '自定义模式下：深度思考按协议发送 reasoning 参数，搜索按协议声明对应工具；端点不支持时会返回错误。',
+        '自定义模式下：推理等级按协议发送 reasoning_effort / reasoning.effort / output_config 参数，搜索按协议声明对应工具；端点不支持时会返回错误。',
       'settings.apiModelCustom': '当前模型',
       'settings.apiModelCustomHint': '发给自定义服务的模型 id，例如 deepseek-chat 或 gpt-4o-mini。',
       'settings.apiModelList': '可选模型列表',
@@ -2517,6 +2601,18 @@ window.__ModuleLoader__.load({
       'api.providerNotice': '自定义供应商：计费与额度按该服务的规则。',
       'api.currentProvider': '当前：{name} · {protocol} · {model}',
       'api.modelPicker': '切换模型',
+      'api.modelSettings': '模型与推理等级',
+      'api.reasoningLevel': '推理等级',
+      'api.effortHint': '思考强度越高，越适合难题，也会花更多时间和 token。',
+      'api.back': '返回',
+      'api.effort.off': 'Off',
+      'api.effort.low': 'Low',
+      'api.effort.high': 'High',
+      'api.effort.max': 'Max',
+      'api.effort.offHint': '关闭思考，直接回答。',
+      'api.effort.lowHint': '适合简单的任务，响应更快。',
+      'api.effort.highHint': '多数任务默认的平衡档。',
+      'api.effort.maxHint': '适合最难、最看重质量的任务。',
       'api.searchModel': '搜索模型…',
       'api.noModel': '没有匹配的模型',
       'settings.apiKeyCustomRequired': '自定义地址需要插件自己的 Key（尚未保存）',
@@ -2575,7 +2671,6 @@ window.__ModuleLoader__.load({
       'api.send': '发送',
       'api.stop': '停止',
       'api.retry': '重试',
-      'api.thinking': '深度思考',
       'api.search': '智能搜索',
       'api.attach': '添加图片',
       'api.attachHint': '添加图片（也可以直接粘贴或拖进来）',
@@ -3177,9 +3272,7 @@ window.__ModuleLoader__.load({
       'source.webCurrent': 'Current: DeepSeek Web Chat',
       'source.apiCurrent': 'Current: API chat',
       'settings.apiModel': 'Model',
-      'settings.apiThinking': 'DeepThink',
-      'settings.apiThinkingHint':
-        'Think before answering; a little slower. Mirrors the toggle on the web page.',
+      'settings.apiEffortHint': 'Controls reasoning effort for API requests; also available from the model menu at the bottom right of the composer. Some models offer only a subset of levels.',
       'settings.apiSearch': 'Smart search',
       'settings.apiSearchHint': 'Let the model search the web and cite sources.',
       'api.searchHintCustom': 'Web search runs on the provider: if the server does not support it the toggle is ignored; try the Anthropic-compatible protocol.',
@@ -3214,7 +3307,7 @@ window.__ModuleLoader__.load({
       'settings.apiProtocol.responses': 'OpenAI Responses (/v1/responses)',
       'settings.apiProtocol.anthropic': 'Anthropic-compatible (/v1/messages)',
       'settings.apiCustomTogglesHint':
-        'Custom mode maps Deep Think to the protocol reasoning parameter and Search to its tool declaration; an endpoint that does not support them returns an error.',
+        'Custom mode maps the reasoning level to reasoning_effort / reasoning.effort / output_config and Search to its tool declaration; an endpoint that does not support them returns an error.',
       'settings.apiModelCustom': 'Current model',
       'settings.apiModelCustomHint': 'Model id sent to the custom service, such as deepseek-chat or gpt-4o-mini.',
       'settings.apiModelList': 'Selectable models',
@@ -3263,6 +3356,18 @@ window.__ModuleLoader__.load({
       'api.providerNotice': 'Custom provider: billing and quota follow that service.',
       'api.currentProvider': 'Using {name} · {protocol} · {model}',
       'api.modelPicker': 'Switch model',
+      'api.modelSettings': 'Model and reasoning effort',
+      'api.reasoningLevel': 'Effort',
+      'api.effortHint': 'Higher effort is for harder tasks and takes more time and tokens.',
+      'api.back': 'Back',
+      'api.effort.off': 'Off',
+      'api.effort.low': 'Low',
+      'api.effort.high': 'High',
+      'api.effort.max': 'Max',
+      'api.effort.offHint': 'Use for simple tasks that do not need reasoning.',
+      'api.effort.lowHint': 'Prefer for routine or latency-sensitive tasks.',
+      'api.effort.highHint': 'The default balance for most tasks.',
+      'api.effort.maxHint': 'Reserve for the hardest quality-first tasks.',
       'api.searchModel': 'Search models…',
       'api.noModel': 'No matching models',
       'settings.apiKeyCustomRequired': 'A custom endpoint needs the plugin\'s own key (not saved yet)',
@@ -3322,7 +3427,6 @@ window.__ModuleLoader__.load({
       'api.send': 'Send',
       'api.stop': 'Stop',
       'api.retry': 'Retry',
-      'api.thinking': 'DeepThink',
       'api.search': 'Search',
       'api.attach': 'Add images',
       'api.attachHint': 'Add images (you can also paste or drop them here)',
@@ -6204,6 +6308,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.dsh-dsc-api-model-trigger-effort {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  font-weight: 400;
+}
 .dsh-dsc-api-chevron {
   flex: none;
   transition: transform var(--ds-transition-duration) var(--ds-ease-in-out);
@@ -6253,6 +6363,82 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .dsh-dsc-api-model-groups {
   min-height: 0;
   overflow-y: auto;
+}
+.dsh-dsc-api-model-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.dsh-dsc-api-model-row:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.dsh-dsc-api-model-row:focus-visible,
+.dsh-dsc-api-model-back:focus-visible,
+.dsh-dsc-api-model-option:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+.dsh-dsc-api-model-row-label {
+  flex: none;
+  font-weight: 500;
+}
+.dsh-dsc-api-model-row-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-secondary);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dsh-dsc-api-model-row > svg {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+}
+.dsh-dsc-api-model-panehead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 30px;
+  padding: 0 4px 4px;
+}
+.dsh-dsc-api-model-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+.dsh-dsc-api-model-back:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+.dsh-dsc-api-model-panetitle {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
 }
 .dsh-dsc-api-model-group-label {
   padding: 8px 8px 4px;
@@ -9311,9 +9497,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         const body = await response.json().catch(() => null);
         if (!response.ok || body === null || typeof body !== 'object' || body.ok !== true) return [];
         const rows = Array.isArray(body.models) ? body.models : [];
-        return rows
-          .filter((row) => row !== null && typeof row === 'object' && typeof row.id === 'string')
-          .map((row) => ({ id: row.id, name: typeof row.name === 'string' && row.name !== '' ? row.name : row.id }));
+        return rows.map(normalizeApiModelRow).filter((row) => row !== null);
       } catch (error) {
         return [];
       }
@@ -9457,7 +9641,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     function apiProviderModels(provider, officialModels, fallback) {
       if (provider === null || provider.builtin === true) {
         const rows = Array.isArray(officialModels) ? officialModels : [];
-        return rows.length > 0 ? rows.map((model) => ({ id: model.id, name: model.name || model.id })) : API_MODELS.slice();
+        return rows.length > 0 ? rows.map((model) => ({ ...model, name: model.name || model.id })) : API_MODELS.slice();
       }
       const rows = Array.isArray(provider.models) ? provider.models : [];
       return rows.map((id) => ({ id, name: id }));
@@ -9924,6 +10108,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       // Appended after the older state hooks so existing index-based tests stay valid.
       const [selectMode, setSelectMode] = React.useState(false);
       const [selectedIds, setSelectedIds] = React.useState([]);
+      // V3.17 model menu: root lists Model / Effort, each row drills into its list.
+      const [pickerView, setPickerView] = React.useState('root');
 
       // Remember the last non-empty selection made inside the API transcript so
       // clicking the menu (which clears the live selection) can still hand it off.
@@ -10038,6 +10224,17 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       const selectedLabel = modelOptions.some((model) => model.id === selectedModel)
         ? modelOptions.find((model) => model.id === selectedModel).name
         : selectedModel;
+      const selectedModelOption = modelOptions.find((model) => model.id === selectedModel) || null;
+      const effortOptions = apiModelEfforts(selectedModelOption);
+      const effectiveEffort = apiResolveEffort(settings.apiEffort, selectedModelOption);
+      const effortLabel = t('api.effort.' + effectiveEffort);
+
+      // A live /models update can remove the saved level from the selected
+      // model. Persist the resolved fallback so the settings select and the
+      // request always show and use the same level.
+      React.useEffect(() => {
+        if (settings.apiEffort !== effectiveEffort) updateSetting('apiEffort', effectiveEffort);
+      }, [settings.apiEffort, effectiveEffort, updateSetting]);
 
       React.useEffect(() => {
         return () => {
@@ -10074,13 +10271,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           if (cancelled) return;
           setKeyState(key);
           setHostInfo(info);
-          if (rows.length > 0) {
-            const merged = rows.slice();
-            for (const model of API_MODELS) {
-              if (!merged.some((row) => row.id === model.id)) merged.push(model);
-            }
-            setModels(merged);
-          }
+          if (rows.length > 0) setModels(mergeApiModels(rows));
         })();
         return () => {
           cancelled = true;
@@ -10116,21 +10307,45 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             return;
           }
           setPickerOpen(false);
+          setPickerView('root');
+          setPickerQuery('');
         };
         const onKeyDown = (event) => {
-          if (event.key === 'Escape') setPickerOpen(false);
+          if (event.key !== 'Escape') return;
+          if (pickerView !== 'root') {
+            event.preventDefault();
+            event.stopPropagation();
+            setPickerView('root');
+            setPickerQuery('');
+            return;
+          }
+          event.preventDefault();
+          event.stopPropagation();
+          setPickerOpen(false);
         };
         document.addEventListener('mousedown', onPointerDown, true);
         document.addEventListener('keydown', onKeyDown);
         const timer = setTimeout(() => {
-          if (pickerInputRef.current !== null) pickerInputRef.current.focus();
+          if (pickerView === 'model') {
+            if (pickerInputRef.current !== null) pickerInputRef.current.focus();
+            return;
+          }
+          const root = pickerRef.current;
+          const target =
+            root === null || typeof root.querySelector !== 'function'
+              ? null
+              : pickerView === 'effort'
+                ? root.querySelector('[role="menuitemradio"][aria-checked="true"]') ||
+                  root.querySelector('[role="menuitemradio"]')
+                : root.querySelector('[role="menuitem"]');
+          if (target !== null && typeof target.focus === 'function') target.focus();
         }, 0);
         return () => {
           document.removeEventListener('mousedown', onPointerDown, true);
           document.removeEventListener('keydown', onKeyDown);
           clearTimeout(timer);
         };
-      }, [pickerOpen]);
+      }, [pickerOpen, pickerView]);
 
       React.useEffect(() => {
         const list = listRef.current;
@@ -10655,7 +10870,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         const payload = {
           providerId: effectiveProviderId,
           model: effectiveModel,
-          thinking: settings.apiThinking === true,
+          thinking: effectiveEffort !== 'off',
+          reasoningEffort: effectiveEffort,
           search: settings.apiSearch === true,
           title: !customEndpoint && settings.apiAutoTitle === true && updatedSession.title === '',
           messages: buildApiMessages({ messages: history }, question, {
@@ -11261,54 +11477,157 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         pickerOpen === true
           ? h(
               'div',
-              { className: 'dsh-dsc-api-model-menu', role: 'listbox', 'aria-label': t('api.modelPicker') },
-              h(
-                'div',
-                { className: 'dsh-dsc-api-model-search' },
-                h('input', {
-                  ref: pickerInputRef,
-                  type: 'text',
-                  spellCheck: false,
-                  value: pickerQuery,
-                  placeholder: t('api.searchModel'),
-                  'aria-label': t('api.searchModel'),
-                  onChange: (event) => setPickerQuery(event.target.value),
-                }),
-              ),
-              h(
-                'div',
-                { className: 'dsh-dsc-api-model-groups' },
-                pickerFiltered.length === 0
-                  ? h('div', { className: 'dsh-dsc-api-model-empty' }, t('api.noModel'))
-                  : pickerFiltered.map((group) =>
+              {
+                className: 'dsh-dsc-api-model-menu' + (pickerView === 'root' ? ' is-root' : ''),
+                role: pickerView === 'model' ? 'listbox' : 'menu',
+                'aria-label':
+                  pickerView === 'root'
+                    ? t('api.modelSettings')
+                    : pickerView === 'effort'
+                      ? t('api.reasoningLevel')
+                      : t('api.modelPicker'),
+              },
+              pickerView === 'root'
+                ? [
+                    h(
+                      'button',
+                      {
+                        key: 'root-model',
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'dsh-dsc-api-model-row',
+                        onClick: () => setPickerView('model'),
+                      },
+                      h('span', { className: 'dsh-dsc-api-model-row-label' }, t('settings.apiModel')),
                       h(
-                        'div',
-                        { key: group.id, className: 'dsh-dsc-api-model-group' },
-                        h('div', { className: 'dsh-dsc-api-model-group-label' }, group.name),
-                        group.options.map((option) => {
-                          const active = group.id === effectiveProviderId && option.id === settings.apiModel;
-                          return h(
-                            'button',
-                            {
-                              key: group.id + ':' + option.id,
-                              type: 'button',
-                              role: 'option',
-                              'aria-selected': active,
-                              className: 'dsh-dsc-api-model-option' + (active ? ' is-selected' : ''),
-                              onClick: () => {
-                                updateSetting('apiProviderId', group.id);
-                                updateSetting('apiModel', option.id);
-                                setPickerOpen(false);
-                                setPickerQuery('');
-                              },
-                            },
-                            h('span', { className: 'dsh-dsc-api-model-name' }, option.name),
-                            active ? h(CheckGlyph, { size: 14 }) : null,
-                          );
-                        }),
+                        'span',
+                        { className: 'dsh-dsc-api-model-row-value' },
+                        selectedLabel === '' ? t('settings.apiModelListEmpty') : selectedLabel,
+                      ),
+                      h(ChevronRightGlyph, { size: 15 }),
+                    ),
+                    h(
+                      'button',
+                      {
+                        key: 'root-effort',
+                        type: 'button',
+                        role: 'menuitem',
+                        className: 'dsh-dsc-api-model-row',
+                        title: t('api.effortHint'),
+                        onClick: () => setPickerView('effort'),
+                      },
+                      h('span', { className: 'dsh-dsc-api-model-row-label' }, t('api.reasoningLevel')),
+                      h('span', { className: 'dsh-dsc-api-model-row-value' }, effortLabel),
+                      h(ChevronRightGlyph, { size: 15 }),
+                    ),
+                  ]
+                : h(
+                    React.Fragment,
+                    null,
+                    h(
+                      'div',
+                      { className: 'dsh-dsc-api-model-panehead' },
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          className: 'dsh-dsc-api-model-back',
+                          title: t('api.back'),
+                          'aria-label': t('api.back'),
+                          onClick: () => {
+                            setPickerView('root');
+                            setPickerQuery('');
+                          },
+                        },
+                        h(BackGlyph, { size: 14 }),
+                      ),
+                      h(
+                        'span',
+                        { className: 'dsh-dsc-api-model-panetitle' },
+                        t(pickerView === 'model' ? 'settings.apiModel' : 'api.reasoningLevel'),
                       ),
                     ),
-              ),
+                    pickerView === 'model'
+                      ? h(
+                          React.Fragment,
+                          null,
+                          h(
+                            'div',
+                            { className: 'dsh-dsc-api-model-search' },
+                            h('input', {
+                              ref: pickerInputRef,
+                              type: 'text',
+                              spellCheck: false,
+                              value: pickerQuery,
+                              placeholder: t('api.searchModel'),
+                              'aria-label': t('api.searchModel'),
+                              onChange: (event) => setPickerQuery(event.target.value),
+                            }),
+                          ),
+                          h(
+                            'div',
+                            { className: 'dsh-dsc-api-model-groups' },
+                            pickerFiltered.length === 0
+                              ? h('div', { className: 'dsh-dsc-api-model-empty' }, t('api.noModel'))
+                              : pickerFiltered.map((group) =>
+                                  h(
+                                    'div',
+                                    { key: group.id, className: 'dsh-dsc-api-model-group' },
+                                    h('div', { className: 'dsh-dsc-api-model-group-label' }, group.name),
+                                    group.options.map((option) => {
+                                      const active = group.id === effectiveProviderId && option.id === settings.apiModel;
+                                      return h(
+                                        'button',
+                                        {
+                                          key: group.id + ':' + option.id,
+                                          type: 'button',
+                                          role: 'option',
+                                          'aria-selected': active,
+                                          className: 'dsh-dsc-api-model-option' + (active ? ' is-selected' : ''),
+                                          onClick: () => {
+                                            updateSetting('apiProviderId', group.id);
+                                            updateSetting('apiModel', option.id);
+                                            const nextEffort = apiResolveEffort(settings.apiEffort, option);
+                                            if (nextEffort !== settings.apiEffort) updateSetting('apiEffort', nextEffort);
+                                            setPickerOpen(false);
+                                            setPickerView('root');
+                                            setPickerQuery('');
+                                          },
+                                        },
+                                        h('span', { className: 'dsh-dsc-api-model-name' }, option.name),
+                                        active ? h(CheckGlyph, { size: 14 }) : null,
+                                      );
+                                    }),
+                                  ),
+                                ),
+                          ),
+                        )
+                      : h(
+                          'div',
+                          { className: 'dsh-dsc-api-model-groups' },
+                          effortOptions.map((level) =>
+                            h(
+                              'button',
+                              {
+                                key: level,
+                                type: 'button',
+                                role: 'menuitemradio',
+                                'aria-checked': level === effectiveEffort,
+                                title: t('api.effort.' + level + 'Hint'),
+                                className:
+                                  'dsh-dsc-api-model-option' + (level === effectiveEffort ? ' is-selected' : ''),
+                                onClick: () => {
+                                  updateSetting('apiEffort', level);
+                                  setPickerOpen(false);
+                                  setPickerView('root');
+                                },
+                              },
+                              h('span', { className: 'dsh-dsc-api-model-name' }, t('api.effort.' + level)),
+                              level === effectiveEffort ? h(CheckGlyph, { size: 14 }) : null,
+                            ),
+                          ),
+                        ),
+                  ),
             )
           : null;
 
@@ -11814,18 +12133,6 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             'button',
             {
               type: 'button',
-              className: 'dsh-dsc-api-pill' + (settings.apiThinking === true ? ' is-on' : ''),
-              'aria-pressed': settings.apiThinking === true,
-              title: t('settings.apiThinkingHint'),
-              onClick: () => updateSetting('apiThinking', settings.apiThinking !== true),
-            },
-            h('span', { className: 'dsh-dsc-api-pill-icon' }, h(ThinkGlyph, { size: 14 })),
-            h('span', null, t('api.thinking')),
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
               className: 'dsh-dsc-api-pill' + (settings.apiSearch === true ? ' is-on' : ''),
               'aria-pressed': settings.apiSearch === true,
               title: t(customEndpoint ? 'api.searchHintCustom' : 'settings.apiSearchHint'),
@@ -11844,11 +12151,16 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 type: 'button',
                 className: 'dsh-dsc-api-model-trigger',
                 title:
-                  providerLabel + ' · ' + (selectedLabel === '' ? t('settings.apiModelListEmpty') : selectedLabel),
-                'aria-haspopup': 'listbox',
+                  providerLabel +
+                  ' · ' +
+                  (selectedLabel === '' ? t('settings.apiModelListEmpty') : selectedLabel) +
+                  ' · ' +
+                  effortLabel,
+                'aria-haspopup': 'menu',
                 'aria-expanded': pickerOpen,
                 onClick: () => {
                   setPickerQuery('');
+                  setPickerView('root');
                   setPickerOpen((open) => !open);
                 },
               },
@@ -11857,6 +12169,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                 { className: 'dsh-dsc-api-model-trigger-label' },
                 selectedLabel === '' ? t('settings.apiModelListEmpty') : selectedLabel,
               ),
+              h('span', { className: 'dsh-dsc-api-model-trigger-effort' }, effortLabel),
               h(ChevronGlyph, { open: pickerOpen }),
             ),
             modelMenu,
@@ -12806,6 +13119,27 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         },
         h('path', {
           d: 'M6 9l6 6 6-6',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+        }),
+      );
+    }
+
+    function ChevronRightGlyph({ size = 14 }) {
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          fill: 'none',
+          'aria-hidden': true,
+          focusable: false,
+        },
+        h('path', {
+          d: 'M9 6l6 6-6 6',
           stroke: 'currentColor',
           strokeWidth: 1.8,
           strokeLinecap: 'round',
@@ -20074,7 +20408,21 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                     settings.apiAutoTitle === true
                       ? settingsCheck('apiFollowTitle', 'settings.apiFollowTitle', 'settings.apiFollowTitleHint')
                       : null,
-                    settingsCheck('apiThinking', 'settings.apiThinking', 'settings.apiThinkingHint'),
+                    settingsRow(
+                      'api.reasoningLevel',
+                      'settings.apiEffortHint',
+                      h(
+                        'select',
+                        {
+                          className: 'dsh-dsc-select',
+                          value: settings.apiEffort,
+                          onChange: (event) => updateSetting('apiEffort', event.target.value),
+                        },
+                        API_EFFORT_IDS.map((level) =>
+                          h('option', { key: level, value: level }, t('api.effort.' + level)),
+                        ),
+                      ),
+                    ),
                     settingsCheck('apiSearch', 'settings.apiSearch', 'settings.apiSearchHint'),
                     currentApiProvider !== null
                       ? h('p', { className: 'dsh-dsc-text' }, t('settings.apiCustomTogglesHint'))
@@ -22285,6 +22633,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         createHandoffDelivery,
         ApiChat,
         API_MODELS,
+        API_EFFORT_IDS,
+        normalizeApiEffort,
+        apiModelEfforts,
+        apiModelDefaultEffort,
+        apiResolveEffort,
+        mergeApiModels,
+        normalizeApiModelRow,
         API_GREETINGS,
         API_GREETING_PERIODS: GREETING_PERIODS,
         apiGreetingMessages,

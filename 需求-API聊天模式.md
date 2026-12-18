@@ -214,7 +214,7 @@ Key 来源：Host 每次请求前 `ctx.get('credentials')` → `resolve('DEEPSEE
 | `apiBaseUrl` | string | `''` | 自定义 Base URL（http/https，≤500） |
 | `apiProtocol` | `'openai' \| 'anthropic'` | `'openai'` | 自定义端点的协议 |
 | `apiCustomModels` | string | `''` | 自定义模式的可选模型列表（逗号/换行分隔） |
-| `apiThinking` | boolean | `false` | 深度思考；对应 `thinking.type` |
+| `apiEffort` | `'off' \| 'low' \| 'high' \| 'max'` | `'off'` | 推理等级；V3.17.0 起取代 `apiThinking`（旧布尔仅用于迁移：true → high，false → off） |
 | `apiSearch` | boolean | `false` | 智能搜索；对应是否声明 `deepseek_web_search` |
 | `apiShowReasoning` | boolean | `true` | 是否展开思考内容（不影响请求） |
 | `apiHistoryTurns` | number | `20` | 随请求发送的完整轮次上限（上下文预算） |
