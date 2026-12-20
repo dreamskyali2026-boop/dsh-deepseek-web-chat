@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.20.0';
+    const PLUGIN_VERSION = '3.21.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -6677,6 +6677,20 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     opacity: 1;
   }
 }
+/* V3.21 whole-page reveal: streaming shows only the waiting dots. When the
+   turn completes its full answer enters at once as one soft opacity fade, so
+   the reader never sees characters or small chunks being spat out. */
+.dsh-dsc-api-answer.is-reveal > * {
+  animation: dsh-dsc-api-page-in 620ms cubic-bezier(0, 0, 0.58, 1) both;
+}
+@keyframes dsh-dsc-api-page-in {
+  from {
+    opacity: 0.08;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .dsh-dsc-api-md p {
   margin: 16px 0;
 }
@@ -7622,7 +7636,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   .dsh-dsc-api-waiting i,
   .dsh-dsc-api-chevron,
   .dsh-dsc-api-think-chevron,
-  .dsh-dsc-api-ink {
+  .dsh-dsc-api-ink,
+  .dsh-dsc-api-answer.is-reveal > * {
     animation: none !important;
     transition: none !important;
     opacity: 1 !important;
@@ -10641,10 +10656,22 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         };
       }, [pickerOpen, pickerView]);
 
+      // Opening/switching a conversation should still land at the newest
+      // turn. On reply completion we deliberately do NOT scroll to bottom:
+      // the whole answer appears in one reveal, and leaving the scroll where
+      // it was keeps the new answer's beginning in view instead of forcing
+      // the reader to scroll back up. (Streaming text is hidden, so there is
+      // no growing transcript to follow while busy.)
       React.useEffect(() => {
         const list = listRef.current;
         if (list !== null) list.scrollTop = list.scrollHeight;
-      }, [store, busy]);
+      }, [store.activeId]);
+
+      React.useEffect(() => {
+        if (busy !== true) return;
+        const list = listRef.current;
+        if (list !== null) list.scrollTop = list.scrollHeight;
+      }, [busy]);
 
       // Draft thumbnails make the composer taller; keep the newest turn visible
       // when the reader is already following the bottom of the transcript.
@@ -12639,9 +12666,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         const thinking = message.blocks.filter((block) => block.type === 'thinking');
         const texts = message.blocks.filter((block) => block.type === 'text');
         const streamingNow = message.status === 'streaming';
-        const waiting = streamingNow && texts.length === 0 && thinking.length === 0;
+        // V3.21: no partial answer text is shown during streaming. The turn
+        // shows the existing waiting dots until it is complete, then the whole
+        // answer enters once (see .dsh-dsc-api-answer.is-reveal).
+        const waiting = streamingNow;
         const isLast = index === lastAssistantIndex;
-        const reasoning = settings.apiShowReasoning === true && thinking.length > 0;
+        const reasoning = settings.apiShowReasoning === true && thinking.length > 0 && !streamingNow;
         return h(
           'div',
           {
@@ -12653,7 +12683,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           h(
             'div',
             {
-              className: 'dsh-dsc-api-answer' + (streamingNow ? ' is-streaming' : ''),
+              className: 'dsh-dsc-api-answer' + (streamingNow ? ' is-streaming is-waiting' : ' is-reveal'),
               'data-streaming': streamingNow ? 'true' : undefined,
             },
             reasoning
@@ -12666,15 +12696,14 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
                       : seconds > 0
                         ? t('api.thinkingDone', { seconds })
                         : t('api.thinkingDoneShort');
-                  // The reasoning stays expanded so the process is readable
-                  // without a click; folding it is a local, sticky choice because
-                  // the prop value never changes between renders.
+                  // Collapsed by default so the answer content is shown
+                  // directly. The summary stays a normal disclosure control for
+                  // anyone who wants to inspect the thinking process.
                   return h(
                     'details',
                     {
                       key: 'think-' + thinkIndex,
                       className: 'dsh-dsc-api-think',
-                      open: true,
                     },
                     h(
                       'summary',
@@ -12692,15 +12721,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             waiting
               ? h('div', { className: 'dsh-dsc-api-waiting' }, [0, 1, 2].map((dot) => h('i', { key: dot })))
               : null,
-            texts.map((block, textIndex) => {
-              const shownText =
-                streamingNow && Number.isFinite(block.inkShown) ? block.text.slice(0, block.inkShown) : block.text;
-              return h(
-                'div',
-                { key: 'text-' + textIndex },
-                ApiMarkdown({ text: shownText, inkStarts: streamingNow ? block.inkStarts : undefined }),
-              );
-            }),
+            streamingNow
+              ? null
+              : texts.map((block, textIndex) =>
+                  h(
+                    'div',
+                    { key: 'text-' + textIndex },
+                    ApiMarkdown({ text: block.text }),
+                  ),
+                ),
             message.status === 'error' && typeof message.error === 'string'
               ? h(
                   'div',
