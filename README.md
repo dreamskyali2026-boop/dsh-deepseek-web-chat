@@ -2,7 +2,7 @@
 
 [![test](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/dreamskyali2026-boop/dsh-deepseek-web-chat/actions/workflows/test.yml)
 
-> 作者：Dream　·　当前版本：V3.18.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
+> 作者：Dream　·　当前版本：V3.19.0　·　版本记录见 [版本迭代记录.md](./版本迭代记录.md)　·　许可证：[MIT](./LICENSE)
 
 在 DeepSeek Harness 桌面客户端里增加一个与主界面融合的 DeepSeek 网页聊天面板，直接加载 <https://chat.deepseek.com/>，并把聊清楚的内容预览、筛选、结构化后接力到 Harness 输入框；支持历史去重、反向补充上下文、完成通知和本地诊断。V2.4 起还附带一只可在任意页面常驻、随 DeepSeek 状态潜水/跃出的小鲸鱼，以及 `Ctrl/⌘+Shift+H` 一键防投屏画面。
 
@@ -38,7 +38,7 @@
 - 协议与官方 [`chat-demo`](https://github.com/deepseek-ai/chat-demo) 一致：Anthropic 兼容 Messages、`latest_reminder` 日期行、服务端标题、`deepseek_read_url`（搜索开启时再加 `deepseek_web_search`）。
 - **自定义供应商**：设置 → API 聊天 → 供应商，可添加任意服务（名称、Base URL、协议、模型列表、单独的 API Key），面板顶栏一键切换；DeepSeek 官方只是其中一个内置供应商。
 - **Markdown 渲染**：回复里的标题、加粗、斜体、行内代码、代码块、列表、引用、分割线和链接都会正常排版，不再显示 `**`、`###` 这类原始符号；只做安全渲染，不使用 `innerHTML`。
-- **Gemini 式流式文字动效（V3.18.0）**：API 聊天的新到文字不再一块一块硬跳。每个 text_delta 到达时，新到的整块文字从 8% 透明度在 280ms 内淡入到 1（Gemini app 85 帧采样实测的 chunk 级 opacity 淡入：无逐字打字机、无光标、无位移、无模糊、无扫光）；最近 24 个块各自独立淡入，已经读过的文字不会重播。流式时回答容器带 `is-streaming`，完成后立即清理所有过渡状态。`prefers-reduced-motion: reduce` 时不包 span、不做动画，直接显示全文。只改变显示，复制 / 分享 / 接力仍是原文。
+- **Gemini 式渐进文字动效（V3.19.0）**：DeepSeek API 的 text_delta 很碎（经常一个字一条），逐 delta 淡入仍像打字机。现在先按短语合批：攒够 3 个字、遇到标点、满 24 字或等满 240ms 才整块显现；每块从 8% 透明度在 280ms 内淡入到 1（Gemini app 85 帧采样实测的 chunk 级 opacity 淡入，无光标、无位移、无模糊、无扫光）；最近 24 个块各自独立淡入，已读文字不重播。流式时回答容器带 `is-streaming`，完成 / 停止 / 出错立即清理；`prefers-reduced-motion: reduce` 时不合批、不包 span、不做动画，文字直接显示。只改变显示，复制 / 分享 / 接力仍是原文。
 - **随对话更新的标题**：设置 → API 聊天 → 「自动生成对话标题」+「随对话更新标题（实验性）」。每条回复结束后，Host 会用当前供应商和模型发起一次非流式的辅助请求（输出上限 512 token）：输入是第一条与最近若干条用户消息（合计 4000 字符以内），已有标题会一起带上，并要求模型「能准确描述主要任务就原样保留」。因此追问、补充细节、说「继续」不会改标题，只有话题明显变化时才更新；官方与自定义供应商都适用，自定义供应商首次回复后也会有标题。失败或超时保持旧标题，不阻塞聊天；官方首条消息仍复用同一次回复里的服务端标题，不再多发一次标题请求。旧的自定义供应商会话在打开时会补生成一次标题。
 - **界面按官网逐项还原（V3.8.0）**：侧栏 261px（鲸鱼 + `deepseek` 字标、圆形「开启新对话」、按今天 / 昨天 / 7 天内 / 30 天内分组的会话、底部供应商行）、正文列 752px、输入卡片 24px 圆角、气泡 22px 圆角，欢迎页为「鲸鱼 + 今天有什么可以帮到你？」并跟一句「内容由 AI 生成，请仔细甄别」；尺寸、间距、字号、圆角与配色取自 DeepSeek 官方开源前端（`deepseek-ai/chat-demo`）与 chat.deepseek.com 的线上样式表，浅色 / 深色两套主题都跟随 Harness 当前主题切换。面板窄于 768px 时侧栏改为抽屉（点左上角按钮打开，点遮罩关闭），与官网在窄窗口下的行为一致。
 - **模型与推理等级（V3.17.0）**：输入框右下角、发送按钮左侧是模型按钮，弹出与 DSH 同款的两级菜单：第一层是「模型」和「推理等级」两行（右侧显示当前值 + 右箭头）；点「模型」进入原来的带搜索分组列表（DeepSeek 官方 + 每个供应商），点「推理等级」进入 Off / Low / High / Max 四档单选。官方模型按 `/models` 的 `supported_levels` 声明可用档位，并始终保留 Off；当前档位不受新模型支持时回退该模型的 `default_level`。菜单向上展开不遮挡输入框，Esc 先在子页返回、再关闭菜单；设置里的 API 聊天也保留同一份「推理等级」下拉。选中项带勾。

@@ -200,6 +200,7 @@ const {
   apiHostNotice,
   apiMarkdownBlocks,
   apiInkStart,
+  apiInkVisibleLength,
   apiMarkInks,
   ApiMarkdown,
   applyApiEvent,
@@ -5185,7 +5186,17 @@ test('ink boundaries keep headings, lists, fences and inline emphasis intact', (
   assert.deepEqual(collectInkNodes(mixed).map((node) => node.props.children), ['加粗', ' 后文']);
 });
 
-test('api streaming deltas accumulate independent ink boundaries and normalize them away', () => {
+test('api streaming coalesces tiny deltas into phrase-sized reveal groups', () => {
+  assert.equal(apiInkVisibleLength('一二三', 0, 1000, 1000), 3);
+  assert.equal(apiInkVisibleLength('一二', 0, 1000, 1000), 0);
+  assert.equal(apiInkVisibleLength('一二', 0, 1000, 1240), 0);
+  assert.equal(apiInkVisibleLength('一二三', 0, 1000, 1240), 3);
+  assert.equal(apiInkVisibleLength('你好，世界', 0, 1000, 1000), 3);
+  assert.equal(apiInkVisibleLength('你好，世界', 3, 1000, 1000), 3);
+  assert.equal(apiInkVisibleLength('你好，世界', 3, 1000, 1240), 3);
+  assert.equal(apiInkVisibleLength('你好，世界呀', 3, 1000, 1240), 6);
+  assert.equal(apiInkVisibleLength('x'.repeat(30), 0, 1000, 1000), 24);
+
   let reply = { id: 'a', role: 'assistant', blocks: [], status: 'streaming' };
   reply = applyApiEvent(reply, {
     type: 'content_block_start',
@@ -5195,26 +5206,76 @@ test('api streaming deltas accumulate independent ink boundaries and normalize t
   reply = applyApiEvent(reply, {
     type: 'content_block_delta',
     index: 0,
-    delta: { type: 'text_delta', text: '流式' },
-  });
+    delta: { type: 'text_delta', text: '一二' },
+  }, 1000);
+  assert.equal(reply.blocks[0].inkShown, 0);
+  assert.deepEqual(reply.blocks[0].inkStarts, []);
+  reply = applyApiEvent(reply, {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: '三四' },
+  }, 1030);
+  assert.equal(reply.blocks[0].inkShown, 4);
   assert.deepEqual(reply.blocks[0].inkStarts, [0]);
   reply = applyApiEvent(reply, {
     type: 'content_block_delta',
     index: 0,
-    delta: { type: 'text_delta', text: '动效' },
-  });
-  assert.deepEqual(reply.blocks[0].inkStarts, [0, 2]);
-  assert.equal(apiReplyText(reply), '流式动效');
+    delta: { type: 'text_delta', text: '五六' },
+  }, 1060);
+  assert.equal(reply.blocks[0].inkShown, 4);
+  assert.deepEqual(reply.blocks[0].inkStarts, [0]);
+  assert.equal(apiReplyText(reply), '一二三四五六');
+  reply = applyApiEvent(reply, {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: '七，' },
+  }, 1080);
+  assert.equal(reply.blocks[0].inkShown, 8);
+  assert.deepEqual(reply.blocks[0].inkStarts, [0, 4]);
+  assert.equal(apiReplyText(reply), '一二三四五六七，');
+  assert.equal(normalizeApiMessage(reply).blocks[0].inkShown, undefined);
   assert.equal(normalizeApiMessage(reply).blocks[0].inkStarts, undefined);
   for (let index = 0; index < 30; index += 1) {
     reply = applyApiEvent(reply, {
       type: 'content_block_delta',
       index: 0,
-      delta: { type: 'text_delta', text: 'x' },
-    });
+      delta: { type: 'text_delta', text: 'xxxx' },
+    }, 2000 + index * 1000);
   }
   assert.equal(reply.blocks[0].inkStarts.length, 24);
-  assert.equal(reply.blocks[0].inkStarts[23], reply.blocks[0].text.length - 1);
+  assert.ok(reply.blocks[0].inkShown <= reply.blocks[0].text.length);
+});
+
+
+test('api single-character deltas become phrase-sized groups instead of per-character steps', () => {
+  let reply = { id: 'a', role: 'assistant', blocks: [], status: 'streaming' };
+  reply = applyApiEvent(reply, {
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'text', text: '' },
+  });
+  let previous = 0;
+  let changes = 0;
+  let maxAdded = 0;
+  for (let index = 0; index < 30; index += 1) {
+    reply = applyApiEvent(reply, {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: '字' },
+    }, 1000 + index * 30);
+    const shown = reply.blocks[0].inkShown;
+    if (shown > previous) {
+      changes += 1;
+      maxAdded = Math.max(maxAdded, shown - previous);
+      previous = shown;
+    }
+  }
+  assert.equal(apiReplyText(reply), '字'.repeat(30));
+  assert.ok(changes > 0 && changes <= 5, '30 one-char deltas should surface in only a few groups, got ' + changes);
+  assert.ok(maxAdded >= 3, 'a revealed group should hold several characters, got ' + maxAdded);
+  const beforeFlush = reply.blocks[0].inkShown;
+  reply = applyApiEvent(reply, { type: 'ink_flush' }, 1000 + 29 * 30 + 300);
+  assert.ok(reply.blocks[0].inkShown >= beforeFlush);
 });
 
 test('host version notice flags a stale or mismatched Host half', () => {

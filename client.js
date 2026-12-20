@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.18.0';
+    const PLUGIN_VERSION = '3.19.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -134,6 +134,11 @@ window.__ModuleLoader__.load({
     const API_INK_STRIDE = 1024;
     /** Recent chunks fade independently; older boundaries settle back to plain text. */
     const API_INK_LIMIT = 24;
+    /** Tiny deltas are coalesced into phrase-sized reveal groups, not shown one by one. */
+    const API_INK_GROUP_MS = 240;
+    const API_INK_MAX_CHARS = 24;
+    const API_INK_MIN_CHARS = 3;
+    const API_INK_BREAK = /[。！？!?；;…\n，,、：:]/;
     const API_RETRY_DELAY_MS = 900;
     // Chat search (V3.13): the sidebar magnifier searches the local API
     // conversations instead of the embedded page, which owns its own search.
@@ -8788,8 +8793,9 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
     }
 
     /** Merge one streaming event into the reply. */
-    function applyApiEvent(reply, event) {
+    function applyApiEvent(reply, event, at) {
       if (reply === null || typeof reply !== 'object' || event === null || typeof event !== 'object') return reply;
+      const stamp = Number.isFinite(at) ? at : apiNow();
       const next = { ...reply, blocks: Array.isArray(reply.blocks) ? reply.blocks.slice() : [] };
       switch (event.type) {
         case 'message_start': {
@@ -8811,11 +8817,19 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           if (block === undefined || event.delta === null || typeof event.delta !== 'object') break;
           const position = next.blocks.indexOf(block);
           if (block.type === 'text' && event.delta.type === 'text_delta' && typeof event.delta.text === 'string') {
+            const text = block.text + event.delta.text;
+            const shownBefore = Number.isFinite(block.inkShown) ? block.inkShown : 0;
+            const waitSince = Number.isFinite(block.inkAt) ? block.inkAt : stamp;
+            const shown = apiInkMotionEnabled()
+              ? apiInkVisibleLength(text, shownBefore, waitSince, stamp)
+              : text.length;
             const starts = Array.isArray(block.inkStarts) ? block.inkStarts.slice() : [];
-            if (event.delta.text !== '') starts.push(block.text.length);
+            if (shown > shownBefore) starts.push(shownBefore);
             next.blocks[position] = {
               ...block,
-              text: block.text + event.delta.text,
+              text,
+              inkShown: shown,
+              inkAt: shown > shownBefore ? stamp : waitSince,
               inkStarts: starts.slice(-API_INK_LIMIT),
             };
           } else if (
@@ -8832,6 +8846,27 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             next.blocks[position] = {
               ...block,
               signature: (typeof block.signature === 'string' ? block.signature : '') + event.delta.signature,
+            };
+          }
+          break;
+        }
+        case 'ink_flush': {
+          for (let index = 0; index < next.blocks.length; index += 1) {
+            const block = next.blocks[index];
+            if (block.type !== 'text' || !Number.isFinite(block.inkShown) || block.inkShown >= block.text.length) continue;
+            const shownBefore = block.inkShown;
+            const waitSince = Number.isFinite(block.inkAt) ? block.inkAt : stamp;
+            const shown = apiInkMotionEnabled()
+              ? apiInkVisibleLength(block.text, shownBefore, waitSince, stamp)
+              : block.text.length;
+            if (shown <= shownBefore) continue;
+            const starts = Array.isArray(block.inkStarts) ? block.inkStarts.slice() : [];
+            starts.push(shownBefore);
+            next.blocks[index] = {
+              ...block,
+              inkShown: shown,
+              inkAt: stamp,
+              inkStarts: starts.slice(-API_INK_LIMIT),
             };
           }
           break;
@@ -9209,6 +9244,41 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         break;
       }
       return index;
+    }
+
+    /**
+     * Decide how much text is visible after one delta. DeepSeek streams tiny
+     * deltas (often one character); releasing each one would still look like a
+     * typewriter. Hold pending text for a short beat and release it as a
+     * phrase-sized group: at punctuation, when a readable amount has gathered,
+     * or after the beat. This is what gives one whole chunk its fade together.
+     * @param text - all text received so far.
+     * @param shown - characters already visible.
+     * @param lastAt - when the current wait began (last release or first delta).
+     * @param at - time of the newest delta.
+     * @returns the next visible character count (unchanged while waiting).
+     */
+    function apiInkVisibleLength(text, shown, lastAt, at) {
+      const source = typeof text === 'string' ? text : '';
+      const visible = Number.isFinite(shown) ? Math.max(0, Math.min(source.length, Math.floor(shown))) : 0;
+      if (visible >= source.length) return source.length;
+      const limit = Math.min(source.length, visible + API_INK_MAX_CHARS);
+      let cut = 0;
+      for (let index = visible; index < limit; index += 1) {
+        if (API_INK_BREAK.test(source[index])) cut = index + 1;
+      }
+      if (cut > visible) return cut;
+      if (limit - visible >= API_INK_MAX_CHARS) return limit;
+      if (visible === 0 && source.length >= API_INK_MIN_CHARS) return source.length;
+      if (
+        source.length - visible >= API_INK_MIN_CHARS &&
+        Number.isFinite(lastAt) &&
+        Number.isFinite(at) &&
+        at - lastAt >= API_INK_GROUP_MS
+      ) {
+        return source.length;
+      }
+      return visible;
     }
 
     /** Encode one chunk boundary in two private-use chars (its stable source offset). */
@@ -11025,10 +11095,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         abortRef.current = controller;
         let pendingTitle = '';
         let settled = false;
+        let inkTimer = 0;
 
         const finish = (status, code, message) => {
           if (settled) return;
           settled = true;
+          if (inkTimer !== 0) {
+            clearTimeout(inkTimer);
+            inkTimer = 0;
+          }
           const stamp = apiNow();
           let captured = null;
           const current = storeRef.current;
@@ -11082,6 +11157,25 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
               /* Focus is best effort. */
             }
           }
+        };
+
+        const scheduleInkTimer = () => {
+          if (settled || inkTimer !== 0) return;
+          inkTimer = setTimeout(() => {
+            inkTimer = 0;
+            if (settled) return;
+            let pending = false;
+            patchReply(sessionId, replyId, (current) => {
+              const updated = applyApiEvent(current, { type: 'ink_flush' }, apiNow());
+              for (const block of updated.blocks) {
+                if (block.type === 'text' && Number.isFinite(block.inkShown) && block.inkShown < block.text.length) {
+                  pending = true;
+                }
+              }
+              return updated;
+            });
+            if (pending) scheduleInkTimer();
+          }, API_INK_GROUP_MS);
         };
 
         const effectiveModel = selectedModel;
@@ -11175,10 +11269,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             }
             let done = false;
             patchReply(sessionId, replyId, (current) => {
-              const updated = applyApiEvent(current, event);
+              const updated = applyApiEvent(current, event, apiNow());
               if (updated.done === true) done = true;
               return updated;
             });
+            scheduleInkTimer();
             if (done) {
               finish('done', null, '');
               return;
@@ -12595,13 +12690,15 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             waiting
               ? h('div', { className: 'dsh-dsc-api-waiting' }, [0, 1, 2].map((dot) => h('i', { key: dot })))
               : null,
-            texts.map((block, textIndex) =>
-              h(
+            texts.map((block, textIndex) => {
+              const shownText =
+                streamingNow && Number.isFinite(block.inkShown) ? block.text.slice(0, block.inkShown) : block.text;
+              return h(
                 'div',
                 { key: 'text-' + textIndex },
-                ApiMarkdown({ text: block.text, inkStarts: streamingNow ? block.inkStarts : undefined }),
-              ),
-            ),
+                ApiMarkdown({ text: shownText, inkStarts: streamingNow ? block.inkStarts : undefined }),
+              );
+            }),
             message.status === 'error' && typeof message.error === 'string'
               ? h(
                   'div',
@@ -22889,6 +22986,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiInlineSegments,
         apiMarkdownBlocks,
         apiInkStart,
+        apiInkVisibleLength,
         apiMarkInks,
         apiInkText,
         apiInlineNodes,

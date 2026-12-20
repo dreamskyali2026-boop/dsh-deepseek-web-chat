@@ -33,7 +33,7 @@ const PROVIDERS_ROUTE_PATH = '/api/deepseek-web-chat.providers';
 const INFO_ROUTE_PATH = '/api/deepseek-web-chat.info';
 const TITLE_ROUTE_PATH = '/api/deepseek-web-chat.title';
 /** Host half version; compared with the Client half so a stale Host is detectable. */
-const HOST_VERSION = '3.18.0';
+const HOST_VERSION = '3.19.0';
 /** Reasoning levels accepted by DeepSeek Messages and mapped for custom protocols. */
 const REASONING_EFFORT_IDS = Object.freeze(['off', 'low', 'high', 'max']);
 /** One auxiliary title call is bounded well below the chat stream, and failure keeps the old title. */
