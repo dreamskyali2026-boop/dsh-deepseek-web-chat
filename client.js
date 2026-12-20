@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.19.0';
+    const PLUGIN_VERSION = '3.20.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -6661,11 +6661,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-markdown-base);
 }
-/* Gemini-style ink: each freshly arrived text delta enters as a quiet grey
+/* Gemini-style ink: each freshly arrived text chunk enters as a quiet grey
    imprint and sharpens into the answer. It is one opacity fade per chunk (no
-   caret, no stagger, no blur, no sweep); previously read text never restarts. */
+   caret, no stagger, no blur, no sweep); previously read text never restarts.
+   A 1152-frame recording of the Gemini app measured the fade at ~0.5-0.7s
+   (measured .129 -> .9 in 0.41s -> .99 in 0.66s), best matched by ease-out. */
 .dsh-dsc-api-ink {
-  animation: dsh-dsc-api-ink-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: dsh-dsc-api-ink-in 520ms cubic-bezier(0, 0, 0.58, 1) both;
 }
 @keyframes dsh-dsc-api-ink-in {
   from {
@@ -9267,7 +9269,7 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       for (let index = visible; index < limit; index += 1) {
         if (API_INK_BREAK.test(source[index])) cut = index + 1;
       }
-      if (cut > visible) return cut;
+      if (cut - visible >= API_INK_MIN_CHARS) return cut;
       if (limit - visible >= API_INK_MAX_CHARS) return limit;
       if (visible === 0 && source.length >= API_INK_MIN_CHARS) return source.length;
       if (

@@ -5195,6 +5195,8 @@ test('api streaming coalesces tiny deltas into phrase-sized reveal groups', () =
   assert.equal(apiInkVisibleLength('你好，世界', 3, 1000, 1000), 3);
   assert.equal(apiInkVisibleLength('你好，世界', 3, 1000, 1240), 3);
   assert.equal(apiInkVisibleLength('你好，世界呀', 3, 1000, 1240), 6);
+  assert.equal(apiInkVisibleLength('一二三四五，六', 4, 1000, 1000), 4);
+  assert.equal(apiInkVisibleLength('一二三四五，六', 4, 1000, 1240), 7);
   assert.equal(apiInkVisibleLength('x'.repeat(30), 0, 1000, 1000), 24);
 
   let reply = { id: 'a', role: 'assistant', blocks: [], status: 'streaming' };
