@@ -16,7 +16,7 @@ window.__ModuleLoader__.load({
     const HISTORY_KEY = 'dsh-deepseek-web-chat.history.v1';
     const METRICS_KEY = 'dsh-deepseek-web-chat.metrics.v1';
     const SAFETY_TAG = 'deepseek-web-chat';
-    const PLUGIN_VERSION = '3.17.0';
+    const PLUGIN_VERSION = '3.18.0';
     const SELECTOR_VERSION = 1;
     const SELECTORS_KEY = 'dsh-deepseek-web-chat.selectors.v1';
     const SELECTORS_URL =
@@ -129,6 +129,11 @@ window.__ModuleLoader__.load({
     const API_TEXT_LIMIT = 200000;
     const API_HISTORY_TURNS = 20;
     const API_HISTORY_MAX = 60;
+    /** Private-use markers encode the source offset of each freshly streamed text chunk. */
+    const API_INK_BASE = 0xE000;
+    const API_INK_STRIDE = 1024;
+    /** Recent chunks fade independently; older boundaries settle back to plain text. */
+    const API_INK_LIMIT = 24;
     const API_RETRY_DELAY_MS = 900;
     // Chat search (V3.13): the sidebar magnifier searches the local API
     // conversations instead of the embedded page, which owns its own search.
@@ -6651,6 +6656,20 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
   color: var(--dsw-alias-label-primary);
   font: var(--dsw-font-markdown-base);
 }
+/* Gemini-style ink: each freshly arrived text delta enters as a quiet grey
+   imprint and sharpens into the answer. It is one opacity fade per chunk (no
+   caret, no stagger, no blur, no sweep); previously read text never restarts. */
+.dsh-dsc-api-ink {
+  animation: dsh-dsc-api-ink-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes dsh-dsc-api-ink-in {
+  from {
+    opacity: 0.08;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .dsh-dsc-api-md p {
   margin: 16px 0;
 }
@@ -7595,9 +7614,12 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
 @media (prefers-reduced-motion: reduce) {
   .dsh-dsc-api-waiting i,
   .dsh-dsc-api-chevron,
-  .dsh-dsc-api-think-chevron {
+  .dsh-dsc-api-think-chevron,
+  .dsh-dsc-api-ink {
     animation: none !important;
     transition: none !important;
+    opacity: 1 !important;
+    filter: none !important;
   }
 }
 
@@ -8789,7 +8811,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           if (block === undefined || event.delta === null || typeof event.delta !== 'object') break;
           const position = next.blocks.indexOf(block);
           if (block.type === 'text' && event.delta.type === 'text_delta' && typeof event.delta.text === 'string') {
-            next.blocks[position] = { ...block, text: block.text + event.delta.text };
+            const starts = Array.isArray(block.inkStarts) ? block.inkStarts.slice() : [];
+            if (event.delta.text !== '') starts.push(block.text.length);
+            next.blocks[position] = {
+              ...block,
+              text: block.text + event.delta.text,
+              inkStarts: starts.slice(-API_INK_LIMIT),
+            };
           } else if (
             block.type === 'thinking' &&
             event.delta.type === 'thinking_delta' &&
@@ -9110,28 +9138,218 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
       return blocks;
     }
 
+    /**
+     * Whether streaming ink motion should run. CSS handles the same media
+     * query too; skipping the wrappers keeps reduced-motion renders plain.
+     * @returns true unless the user asked for reduced motion.
+     */
+    function apiInkMotionEnabled() {
+      try {
+        return !(
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+        );
+      } catch (cause) {
+        return true;
+      }
+    }
+
+    /**
+     * Find the first visible character of a freshly streamed chunk. Whitespace
+     * and block syntax (heading, list, quote or fence prefix) is skipped so
+     * the ink boundary lands inside the block text, never at its prefix.
+     * @param text - markdown source.
+     * @param from - source offset where a text delta begins.
+     * @returns a safe source offset for that chunk's ink boundary.
+     */
+    function apiInkStart(text, from) {
+      const source = typeof text === 'string' ? text : '';
+      let index = Number.isFinite(from) ? Math.max(0, Math.min(source.length, Math.floor(from))) : source.length;
+      while (index < source.length) {
+        if (/\s/.test(source[index])) {
+          index += 1;
+          continue;
+        }
+        const lineStart = source.lastIndexOf('\n', index - 1) + 1;
+        const newline = source.indexOf('\n', index);
+        const lineEnd = newline < 0 ? source.length : newline;
+        const line = source.slice(lineStart, lineEnd);
+        // A boundary inside a block prefix (including a half-typed fence) is
+        // nudged to the content after it, so a marker can never break parsing.
+        const block = /^(?:#{1,6}[ \t]+|>[ \t]?|[ \t]*(?:[-*+]|\d+[.)])[ \t]+)/.exec(line);
+        if (block !== null && index - lineStart < block[0].length) {
+          index = lineStart + block[0].length;
+          continue;
+        }
+        if (/^\x60\x60\x60/.test(line) || /^\s*([-*_])\s*(?:\1\s*){2,}$/.test(line)) {
+          index = newline < 0 ? source.length : newline + 1;
+          continue;
+        }
+        // A markdown link is one inline unit: if the boundary lands inside
+        // the ]( gap or its URL, a marker would stop the link regex matching.
+        // Start the ink run at the opening bracket instead.
+        let insideLink = false;
+        const link = /\[[^\]]+\]\(https?:\/\/[^\s)]+\)/g;
+        for (let match = link.exec(source); match !== null; match = link.exec(source)) {
+          if (match.index < index && index < match.index + match[0].length) {
+            index = match.index;
+            insideLink = true;
+            break;
+          }
+        }
+        if (insideLink) continue;
+        // A boundary splitting a run like ** or a fence tick would break its
+        // markdown pairing; move just past the run and try again.
+        if (index > 0 && source[index - 1] === source[index] && /[*_\x60~]/.test(source[index])) {
+          const repeated = source[index];
+          while (index < source.length && source[index] === repeated) index += 1;
+          continue;
+        }
+        break;
+      }
+      return index;
+    }
+
+    /** Encode one chunk boundary in two private-use chars (its stable source offset). */
+    function apiInkMark(start) {
+      return String.fromCharCode(
+        API_INK_BASE + (start % API_INK_STRIDE),
+        API_INK_BASE + (Math.floor(start / API_INK_STRIDE) % API_INK_STRIDE),
+      );
+    }
+
+    /** True when a two-char chunk boundary begins at this source index. */
+    function apiInkMarkAt(text, at) {
+      const first = text.charCodeAt(at);
+      const second = text.charCodeAt(at + 1);
+      return (
+        first >= API_INK_BASE &&
+        first < API_INK_BASE + API_INK_STRIDE &&
+        second >= API_INK_BASE &&
+        second < API_INK_BASE + API_INK_STRIDE
+      );
+    }
+
+    /** Decode the chunk boundary at this source index. */
+    function apiInkValueAt(text, at) {
+      return text.charCodeAt(at) - API_INK_BASE + (text.charCodeAt(at + 1) - API_INK_BASE) * API_INK_STRIDE;
+    }
+
+    /** Remove every chunk boundary, e.g. from a link destination. */
+    function apiInkStrip(text) {
+      const source = typeof text === 'string' ? text : '';
+      let clean = '';
+      for (let index = 0; index < source.length; index += 1) {
+        if (apiInkMarkAt(source, index)) {
+          index += 1;
+          continue;
+        }
+        clean += source[index];
+      }
+      return clean;
+    }
+
+    /**
+     * Insert one boundary per still-fading chunk. Insertions walk from the end
+     * so the offsets encoded in the markers stay exact source positions.
+     * @param text - markdown source.
+     * @param starts - source offsets where recent text deltas began.
+     * @returns the same source with boundary markers inserted.
+     */
+    function apiMarkInks(text, starts) {
+      const source = typeof text === 'string' ? text : '';
+      const points = [];
+      for (const from of Array.isArray(starts) ? starts : []) {
+        if (!Number.isFinite(from)) continue;
+        const point = apiInkStart(source, from);
+        if (point < source.length && !points.includes(point)) points.push(point);
+      }
+      points.sort((left, right) => left - right);
+      let marked = source;
+      for (let index = points.length - 1; index >= 0; index -= 1) {
+        const point = points[index];
+        marked = marked.slice(0, point) + apiInkMark(point) + marked.slice(point);
+      }
+      return marked;
+    }
+
+    /**
+     * Turn one inline leaf into React children. A boundary starts a fresh
+     * chunk, and that chunk keeps its own .dsh-dsc-api-ink span across later
+     * leaves until the next boundary, so each chunk fades once and independently.
+     * @param text - leaf text, possibly carrying boundary markers.
+     * @param keyPrefix - React key prefix for this leaf.
+     * @param state - shared { group } tracer, or undefined when settled.
+     * @returns text or an array of React children.
+     */
+    function apiInkText(text, keyPrefix, state) {
+      const source = typeof text === 'string' ? text : '';
+      const tracer = state !== undefined && state !== null ? state : null;
+      let group = tracer !== null ? tracer.group : null;
+      const children = [];
+      let buffer = '';
+      const flush = () => {
+        if (buffer === '') return;
+        if (tracer !== null && group !== null) {
+          children.push(
+            h('span', { key: keyPrefix + '-ink-' + group, className: 'dsh-dsc-api-ink' }, buffer),
+          );
+        } else {
+          children.push(buffer);
+        }
+        buffer = '';
+      };
+      for (let index = 0; index < source.length; index += 1) {
+        if (apiInkMarkAt(source, index)) {
+          flush();
+          group = apiInkValueAt(source, index);
+          if (tracer !== null) tracer.group = group;
+          index += 1;
+          continue;
+        }
+        buffer += source[index];
+      }
+      flush();
+      if (children.length === 0) return '';
+      if (children.length === 1 && typeof children[0] === 'string') return children[0];
+      return children;
+    }
+
     /** Render inline segments to React nodes. */
-    function apiInlineNodes(segments, keyPrefix) {
+    function apiInlineNodes(segments, keyPrefix, inkState) {
+      const state = inkState !== undefined && inkState !== null ? inkState : { group: null };
       return (Array.isArray(segments) ? segments : []).map((segment, index) => {
         const key = keyPrefix + '-' + index;
-        if (segment.type === 'bold') return h('strong', { key }, apiInlineNodes(segment.children, key));
-        if (segment.type === 'italic') return h('em', { key }, apiInlineNodes(segment.children, key));
-        if (segment.type === 'strike') return h('del', { key }, apiInlineNodes(segment.children, key));
-        if (segment.type === 'code') return h('code', { key, className: 'dsh-dsc-md-code' }, segment.text);
+        if (segment.type === 'bold') return h('strong', { key }, apiInlineNodes(segment.children, key, state));
+        if (segment.type === 'italic') return h('em', { key }, apiInlineNodes(segment.children, key, state));
+        if (segment.type === 'strike') return h('del', { key }, apiInlineNodes(segment.children, key, state));
+        if (segment.type === 'code') {
+          return h('code', { key, className: 'dsh-dsc-md-code' }, apiInkText(segment.text, key, state));
+        }
         if (segment.type === 'link') {
           return h(
             'a',
-            { key, href: segment.href, target: '_blank', rel: 'noopener noreferrer' },
-            apiInlineNodes(segment.children, key),
+            {
+              key,
+              href: apiInkStrip(segment.href),
+              target: '_blank',
+              rel: 'noopener noreferrer',
+            },
+            apiInlineNodes(segment.children, key, state),
           );
         }
-        return h('span', { key }, segment.text);
+        return h('span', { key }, apiInkText(segment.text, key, state));
       });
     }
 
     /** Render one assistant text block as safe markdown. */
-    function ApiMarkdown({ text }) {
-      const blocks = apiMarkdownBlocks(text);
+    function ApiMarkdown({ text, inkStarts }) {
+      const source = typeof text === 'string' ? text : '';
+      const starts = Array.isArray(inkStarts) ? inkStarts : [];
+      const flowing = starts.length > 0 && apiInkMotionEnabled();
+      const blocks = apiMarkdownBlocks(flowing ? apiMarkInks(source, starts) : source);
+      const ink = flowing ? { group: null } : undefined;
       return h(
         'div',
         { className: 'dsh-dsc-api-md' },
@@ -9142,27 +9360,31 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             return h(
               'h' + level,
               { key, className: 'dsh-dsc-md-heading' },
-              apiInlineNodes(apiInlineSegments(block.text), key),
+              apiInlineNodes(apiInlineSegments(block.text), key, ink),
             );
           }
           if (block.type === 'code') {
-            return h('pre', { key, className: 'dsh-dsc-api-code' }, h('code', null, block.text));
+            return h(
+              'pre',
+              { key, className: 'dsh-dsc-api-code' },
+              h('code', null, apiInkText(block.text, key, ink)),
+            );
           }
           if (block.type === 'hr') return h('hr', { key, className: 'dsh-dsc-md-hr' });
           if (block.type === 'quote') {
             return h(
               'blockquote',
               { key, className: 'dsh-dsc-md-quote' },
-              apiInlineNodes(apiInlineSegments(block.text), key),
+              apiInlineNodes(apiInlineSegments(block.text), key, ink),
             );
           }
           if (block.type === 'list') {
             const items = block.items.map((item, itemIndex) =>
-              h('li', { key: key + '-' + itemIndex }, apiInlineNodes(apiInlineSegments(item), key + '-' + itemIndex)),
+              h('li', { key: key + '-' + itemIndex }, apiInlineNodes(apiInlineSegments(item), key + '-' + itemIndex, ink)),
             );
             return h(block.ordered ? 'ol' : 'ul', { key, className: 'dsh-dsc-md-list' }, items);
           }
-          return h('p', { key }, apiInlineNodes(apiInlineSegments(block.text), key));
+          return h('p', { key }, apiInlineNodes(apiInlineSegments(block.text), key, ink));
         }),
       );
     }
@@ -12319,7 +12541,8 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         }
         const thinking = message.blocks.filter((block) => block.type === 'thinking');
         const texts = message.blocks.filter((block) => block.type === 'text');
-        const waiting = message.status === 'streaming' && texts.length === 0 && thinking.length === 0;
+        const streamingNow = message.status === 'streaming';
+        const waiting = streamingNow && texts.length === 0 && thinking.length === 0;
         const isLast = index === lastAssistantIndex;
         const reasoning = settings.apiShowReasoning === true && thinking.length > 0;
         return h(
@@ -12332,7 +12555,10 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
           },
           h(
             'div',
-            { className: 'dsh-dsc-api-answer' },
+            {
+              className: 'dsh-dsc-api-answer' + (streamingNow ? ' is-streaming' : ''),
+              'data-streaming': streamingNow ? 'true' : undefined,
+            },
             reasoning
               ? thinking.map((block, thinkIndex) => {
                   const timing = thinkTimingRef.current !== null ? thinkTimingRef.current.get(message.id) : undefined;
@@ -12369,7 +12595,13 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
             waiting
               ? h('div', { className: 'dsh-dsc-api-waiting' }, [0, 1, 2].map((dot) => h('i', { key: dot })))
               : null,
-            texts.map((block, textIndex) => h('div', { key: 'text-' + textIndex }, ApiMarkdown({ text: block.text }))),
+            texts.map((block, textIndex) =>
+              h(
+                'div',
+                { key: 'text-' + textIndex },
+                ApiMarkdown({ text: block.text, inkStarts: streamingNow ? block.inkStarts : undefined }),
+              ),
+            ),
             message.status === 'error' && typeof message.error === 'string'
               ? h(
                   'div',
@@ -22656,6 +22888,11 @@ button.dsh-dsc-auth:hover { background: var(--dsw-alias-interactive-bg-hover); }
         apiTextSegments,
         apiInlineSegments,
         apiMarkdownBlocks,
+        apiInkStart,
+        apiMarkInks,
+        apiInkText,
+        apiInlineNodes,
+        ApiMarkdown,
         applyApiEvent,
         buildApiMessages,
         normalizeApiStore,

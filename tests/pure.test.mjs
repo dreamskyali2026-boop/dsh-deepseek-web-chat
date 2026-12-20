@@ -199,6 +199,9 @@ const {
   apiInlineSegments,
   apiHostNotice,
   apiMarkdownBlocks,
+  apiInkStart,
+  apiMarkInks,
+  ApiMarkdown,
   applyApiEvent,
   buildApiMessages,
   normalizeApiStore,
@@ -5105,6 +5108,113 @@ test('inline markdown segments cover bold, italic, code, links and strike', () =
   const unmatched = apiInlineSegments('2 * 3 = 6，未闭合 ** 保持原样');
   assert.equal(unmatched.some((segment) => segment.type === 'bold' || segment.type === 'italic'), false);
   assert.equal(apiInlineSegments('').length, 0);
+});
+
+const collectInkNodes = (node, out = []) => {
+  if (node === null || node === undefined || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) collectInkNodes(child, out);
+    return out;
+  }
+  if (
+    node.props !== undefined &&
+    typeof node.props.className === 'string' &&
+    node.props.className.split(/\s+/).includes('dsh-dsc-api-ink')
+  ) {
+    out.push(node);
+  }
+  collectInkNodes(node.props === undefined ? null : node.props.children, out);
+  return out;
+};
+
+test('ink boundaries skip whitespace and block syntax', () => {
+  assert.equal(apiInkStart('开头\n\n## 标题', 2), 7);
+  assert.equal(apiInkStart('aaa\n- 项目', 3), 6);
+  assert.equal(apiInkStart('前文\n\x60\x60\x60js\nlet x = 1;\n\x60\x60\x60', 2), 9);
+  assert.equal(apiInkStart('abc   def', 3), 6);
+  assert.equal(apiInkStart('abc', 3), 3);
+  assert.equal(apiInkStart('**粗体**', 1), 2);
+  assert.equal(apiInkStart('**粗体**', 5), 6);
+  assert.equal(apiInkStart('前文\n\x60\x60\x60js\nlet x = 1;\n\x60\x60\x60', 2), 9);
+  assert.equal(apiInkStart('前文\n\x60\x60\x60js\nlet x = 1;\n\x60\x60\x60', 4), 9);
+  const splitBold = ApiMarkdown({ text: '**粗体**', inkStarts: [1] });
+  assert.ok(findInTree(splitBold, (node) => node.type === 'strong'));
+  assert.deepEqual(collectInkNodes(splitBold).map((node) => node.props.children), ['粗体']);
+  assert.equal(/[\uE000-\uE3FF]/.test(JSON.stringify(splitBold)), false);
+  const linkText = '前文 [文档链接](https://example.com/docs) 后文';
+  const linkStart = linkText.indexOf('[');
+  assert.equal(apiInkStart(linkText, linkText.indexOf(']')), linkStart);
+  assert.equal(apiInkStart(linkText, linkText.indexOf('https') + 3), linkStart);
+  const linkTree = ApiMarkdown({ text: linkText, inkStarts: [linkText.indexOf('https') + 3] });
+  assert.ok(findInTree(linkTree, (node) => node.type === 'a' && node.props.href === 'https://example.com/docs'));
+  assert.equal(/[\uE000-\uE3FF]/.test(JSON.stringify(linkTree)), false);
+  assert.deepEqual(collectInkNodes(linkTree).map((node) => node.props.children), ['文档链接', ' 后文']);
+  const spaced = apiMarkInks('abc   def', [3]);
+  assert.equal(spaced.length, 'abc   def'.length + 2);
+  assert.ok(spaced.startsWith('abc   ') && spaced.endsWith('def'));
+  assert.equal(apiMarkInks('abc', [3]), 'abc');
+  assert.equal(apiMarkInks('abc', [0]).length, 5);
+});
+
+test('ApiMarkdown inks only fresh chunks and keeps their boundaries independent', () => {
+  const tree = ApiMarkdown({ text: '第一句。第二句。第三句。', inkStarts: [0, 4, 8] });
+  const inks = collectInkNodes(tree);
+  assert.deepEqual(inks.map((node) => node.props.children), ['第一句。', '第二句。', '第三句。']);
+  assert.deepEqual(inks.map((node) => node.props.key), ['md-0-0-ink-0', 'md-0-0-ink-4', 'md-0-0-ink-8']);
+  assert.equal(collectInkNodes(ApiMarkdown({ text: '第二句。', inkStarts: [4] })).length, 0);
+  assert.equal(collectInkNodes(ApiMarkdown({ text: '第二句。' })).length, 0);
+  assert.equal(JSON.stringify(ApiMarkdown({ text: '第二句。', inkStarts: [4] })).includes('\u0000'), false);
+});
+
+test('ink boundaries keep headings, lists, fences and inline emphasis intact', () => {
+  const heading = ApiMarkdown({ text: '## 新标题', inkStarts: [0] });
+  assert.ok(findInTree(heading, (node) => node.type === 'h2'));
+  assert.deepEqual(collectInkNodes(heading).map((node) => node.props.children), ['新标题']);
+
+  const list = ApiMarkdown({ text: '- 第一项\n- 第二项', inkStarts: [6] });
+  assert.deepEqual(collectInkNodes(list).map((node) => node.props.children), ['第二项']);
+  assert.ok(findInTree(list, (node) => node.type === 'li'));
+
+  const fence = '\x60\x60\x60js\nconst a = 1;\n\x60\x60\x60';
+  const code = ApiMarkdown({ text: fence, inkStarts: [0] });
+  assert.ok(findInTree(code, (node) => node.type === 'pre'));
+  assert.deepEqual(collectInkNodes(code).map((node) => node.props.children), ['const a = 1;']);
+
+  const mixed = ApiMarkdown({ text: '前文 **加粗** 后文', inkStarts: [3] });
+  assert.ok(findInTree(mixed, (node) => node.type === 'strong'));
+  assert.deepEqual(collectInkNodes(mixed).map((node) => node.props.children), ['加粗', ' 后文']);
+});
+
+test('api streaming deltas accumulate independent ink boundaries and normalize them away', () => {
+  let reply = { id: 'a', role: 'assistant', blocks: [], status: 'streaming' };
+  reply = applyApiEvent(reply, {
+    type: 'content_block_start',
+    index: 0,
+    content_block: { type: 'text', text: '' },
+  });
+  reply = applyApiEvent(reply, {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: '流式' },
+  });
+  assert.deepEqual(reply.blocks[0].inkStarts, [0]);
+  reply = applyApiEvent(reply, {
+    type: 'content_block_delta',
+    index: 0,
+    delta: { type: 'text_delta', text: '动效' },
+  });
+  assert.deepEqual(reply.blocks[0].inkStarts, [0, 2]);
+  assert.equal(apiReplyText(reply), '流式动效');
+  assert.equal(normalizeApiMessage(reply).blocks[0].inkStarts, undefined);
+  for (let index = 0; index < 30; index += 1) {
+    reply = applyApiEvent(reply, {
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'text_delta', text: 'x' },
+    });
+  }
+  assert.equal(reply.blocks[0].inkStarts.length, 24);
+  assert.equal(reply.blocks[0].inkStarts[23], reply.blocks[0].text.length - 1);
 });
 
 test('host version notice flags a stale or mismatched Host half', () => {
